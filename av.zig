@@ -226,6 +226,15 @@ pub extern fn av_samples_fill_arrays(audio_data: [*]?[*]u8, linesize: ?[*]c_int,
 /// Prefer `Rounding.rescale_rnd`
 pub extern fn av_rescale_rnd(a: i64, b: i64, c: i64, rounding: Rounding) i64;
 
+/// Prefer `PixFmtDescriptor.get`
+pub extern fn av_pix_fmt_desc_get(pix_fmt: PixelFormat) ?*const PixFmtDescriptor;
+
+/// Prefer `PixFmtDescriptor.bits_per_pixel`
+pub extern fn av_get_bits_per_pixel(pixdesc: *const PixFmtDescriptor) c_int;
+
+/// Prefer `PixFmtDescriptor.padded_bits_per_pixel`
+pub extern fn av_get_padded_bits_per_pixel(pixdesc: *const PixFmtDescriptor) c_int;
+
 /// Function pointer to a function to perform the transform.
 ///
 /// Using a different context than the one allocated during `av_tx_init` is not
@@ -1703,6 +1712,98 @@ pub const PixelFormat = enum(c_int) {
     P412LE = 225,
     GBRAP14BE = 226,
     GBRAP14LE = 227,
+};
+
+pub const PixFmtDescriptor = extern struct {
+    name: [*:0]const u8,
+    /// Number of elements in `comp` field.
+    nb_components: u8,
+    /// Amount to shift the luma width right to find the chroma width.
+    /// For YV12 this is 1 for example.
+    /// chroma_width = AV_CEIL_RSHIFT(luma_width, log2_chroma_w)
+    /// The note above is needed to ensure rounding up.
+    /// This value only refers to the chroma components.
+    log2_chroma_w: u8,
+    /// Amount to shift the luma height right to find the chroma height.
+    /// For YV12 this is 1 for example.
+    /// chroma_height= AV_CEIL_RSHIFT(luma_height, log2_chroma_h)
+    /// The note above is needed to ensure rounding up.
+    /// This value only refers to the chroma components.
+    log2_chroma_h: u8,
+    flags: PixFmtFlag,
+    /// Parameters that describe how pixels are packed.
+    /// If the format has 1 or 2 components, then luma is 0.
+    /// If the format has 3 or 4 components:
+    ///   if the RGB flag is set then 0 is red, 1 is green and 2 is blue;
+    ///   otherwise 0 is luma, 1 is chroma-U and 2 is chroma-V.
+    ///
+    /// If present, the Alpha channel is always the last component.
+    comp: [4]ComponentDescriptor,
+    /// Alternative comma-separated names.
+    alias: ?[*:0]const u8,
+
+    /// Returns `null` if pixel format is unknown.
+    pub const get = av_pix_fmt_desc_get;
+    /// Return the number of bits per pixel used by the pixel format
+    /// described by pixdesc. Note that this is not the same as the number
+    /// of bits per sample.
+    ///
+    /// The returned number of bits refers to the number of bits actually
+    /// used for storing the pixel information, that is padding bits are
+    /// not counted.
+    pub const bits_per_pixel = av_get_bits_per_pixel;
+
+    /// Return the number of bits per pixel for the pixel format
+    /// described by pixdesc, including any padding or unused bits.
+    pub const padded_bits_per_pixel = av_get_bits_per_pixel;
+};
+
+const PixFmtFlag = packed struct(u64) {
+    be: bool,
+    /// Pixel format has a palette in data[1], values are indexes in this palette.
+    pal: bool,
+    /// All values of a component are bit-wise packed end to end.
+    bitstream: bool,
+    /// Pixel format is an HW accelerated format.
+    hwaccel: bool,
+    /// At least one pixel component is not in the first data plane.
+    planar: bool,
+    /// The pixel format contains RGB-like data (as opposed to YUV/grayscale).
+    rgb: bool,
+
+    padding1: u1,
+    /// The pixel format has an alpha channel. This is set on all formats that
+    /// support alpha in some way, including AV_PIX_FMT_PAL8. The alpha is always
+    /// straight, never pre-multiplied.
+    ///
+    /// If a codec or a filter does not support alpha, it should set all alpha to
+    /// opaque, or use the equivalent pixel formats without alpha component, e.g.
+    /// AV_PIX_FMT_RGB0 (or AV_PIX_FMT_RGB24 etc.) instead of AV_PIX_FMT_RGBA.
+    alpha: bool,
+    /// The pixel format is following a Bayer pattern.
+    bayer: bool,
+    /// The pixel format contains IEEE-754 floating point values. Precision (double,
+    /// single, or half) should be determined by the pixel size (64, 32, or 16 bits).
+    float: bool,
+    /// The pixel format contains XYZ-like data (as opposed to YUV/RGB/grayscale).
+    xyz: bool,
+    padding2: u53,
+};
+
+pub const ComponentDescriptor = extern struct {
+    /// Which of the 4 planes contains the component.
+    plane: c_int,
+    /// Number of elements between 2 horizontally consecutive pixels.
+    /// Elements are bits for bitstream formats, bytes otherwise.
+    step: c_int,
+    /// Number of elements before the component of the first pixel.
+    /// Elements are bits for bitstream formats, bytes otherwise.
+    offset: c_int,
+    /// Number of least significant bits that must be shifted away
+    /// to get the value.
+    shift: c_int,
+    /// Number of bits in the component.
+    depth: c_int,
 };
 
 pub const SampleFormat = enum(c_int) {
