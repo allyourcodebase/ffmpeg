@@ -1389,7 +1389,7 @@ pub const Packet = extern struct {
     data: [*]u8,
     size: c_int,
     stream_index: c_int,
-    flags: c_int,
+    flags: Flags,
     side_data: [*]PacketSideData,
     side_data_elems: c_int,
     duration: i64,
@@ -1416,6 +1416,35 @@ pub const Packet = extern struct {
     /// Unreference the buffer referenced by the packet and reset the
     /// remaining packet fields to their default values.
     pub const unref = av_packet_unref;
+
+    const Flags = packed struct(c_int) {
+        /// The packet contains a keyframe.
+        key: bool,
+        /// The packet content is corrupted.
+        corrupt: bool,
+        /// Flag is used to discard packets which are required to maintain valid
+        /// decoder state but are not required for output and should be dropped
+        /// after decoding.
+        discard: bool,
+        /// The packet comes from a trusted source.
+        ///
+        /// Otherwise-unsafe constructs such as arbitrary pointers to data
+        /// outside the packet may be followed.
+        trusted: bool,
+        /// Flag is used to indicate packets that contain frames that can
+        /// be discarded by the decoder.  I.e. Non-reference frames.
+        disposable: bool,
+        padding1: u8,
+
+        /// internal mux flag
+        uncoded_frame: bool,
+        padding2: @Int(.unsigned, @bitSizeOf(c_int) - 14),
+
+
+        comptime {
+            assert(0x2000 == 1 << @bitOffsetOf(Flags, "uncoded_frame"));
+        }
+    };
 };
 
 pub const DeviceInfoList = opaque {};
