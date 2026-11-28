@@ -1440,7 +1440,6 @@ pub const Packet = extern struct {
         uncoded_frame: bool,
         padding2: @Int(.unsigned, @bitSizeOf(c_int) - 14),
 
-
         comptime {
             assert(0x2000 == 1 << @bitOffsetOf(Flags, "uncoded_frame"));
         }
@@ -1759,7 +1758,7 @@ pub const PixFmtDescriptor = extern struct {
     /// The note above is needed to ensure rounding up.
     /// This value only refers to the chroma components.
     log2_chroma_h: u8,
-    flags: PixFmtFlag,
+    flags: Flags,
     /// Parameters that describe how pixels are packed.
     /// If the format has 1 or 2 components, then luma is 0.
     /// If the format has 3 or 4 components:
@@ -1785,38 +1784,38 @@ pub const PixFmtDescriptor = extern struct {
     /// Return the number of bits per pixel for the pixel format
     /// described by pixdesc, including any padding or unused bits.
     pub const padded_bits_per_pixel = av_get_bits_per_pixel;
-};
 
-const PixFmtFlag = packed struct(u64) {
-    be: bool,
-    /// Pixel format has a palette in data[1], values are indexes in this palette.
-    pal: bool,
-    /// All values of a component are bit-wise packed end to end.
-    bitstream: bool,
-    /// Pixel format is an HW accelerated format.
-    hwaccel: bool,
-    /// At least one pixel component is not in the first data plane.
-    planar: bool,
-    /// The pixel format contains RGB-like data (as opposed to YUV/grayscale).
-    rgb: bool,
+    const Flags = packed struct(u64) {
+        be: bool,
+        /// Pixel format has a palette in data[1], values are indexes in this palette.
+        pal: bool,
+        /// All values of a component are bit-wise packed end to end.
+        bitstream: bool,
+        /// Pixel format is an HW accelerated format.
+        hwaccel: bool,
+        /// At least one pixel component is not in the first data plane.
+        planar: bool,
+        /// The pixel format contains RGB-like data (as opposed to YUV/grayscale).
+        rgb: bool,
+        padding1: u1,
 
-    padding1: u1,
-    /// The pixel format has an alpha channel. This is set on all formats that
-    /// support alpha in some way, including AV_PIX_FMT_PAL8. The alpha is always
-    /// straight, never pre-multiplied.
-    ///
-    /// If a codec or a filter does not support alpha, it should set all alpha to
-    /// opaque, or use the equivalent pixel formats without alpha component, e.g.
-    /// AV_PIX_FMT_RGB0 (or AV_PIX_FMT_RGB24 etc.) instead of AV_PIX_FMT_RGBA.
-    alpha: bool,
-    /// The pixel format is following a Bayer pattern.
-    bayer: bool,
-    /// The pixel format contains IEEE-754 floating point values. Precision (double,
-    /// single, or half) should be determined by the pixel size (64, 32, or 16 bits).
-    float: bool,
-    /// The pixel format contains XYZ-like data (as opposed to YUV/RGB/grayscale).
-    xyz: bool,
-    padding2: u53,
+        /// The pixel format has an alpha channel. This is set on all formats that
+        /// support alpha in some way, including AV_PIX_FMT_PAL8. The alpha is always
+        /// straight, never pre-multiplied.
+        ///
+        /// If a codec or a filter does not support alpha, it should set all alpha to
+        /// opaque, or use the equivalent pixel formats without alpha component, e.g.
+        /// AV_PIX_FMT_RGB0 (or AV_PIX_FMT_RGB24 etc.) instead of AV_PIX_FMT_RGBA.
+        alpha: bool,
+        /// The pixel format is following a Bayer pattern.
+        bayer: bool,
+        /// The pixel format contains IEEE-754 floating point values. Precision (double,
+        /// single, or half) should be determined by the pixel size (64, 32, or 16 bits).
+        float: bool,
+        /// The pixel format contains XYZ-like data (as opposed to YUV/RGB/grayscale).
+        xyz: bool,
+        padding2: u53,
+    };
 };
 
 pub const ComponentDescriptor = extern struct {
