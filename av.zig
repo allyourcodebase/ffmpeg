@@ -23,7 +23,7 @@ pub extern fn av_find_best_stream(
 /// Prefer `FormatContext.read_frame`.
 pub extern fn av_read_frame(s: *FormatContext, pkt: *Packet) c_int;
 /// Prefer `FormatContext.seek_frame`.
-pub extern fn av_seek_frame(s: *FormatContext, stream_index: c_int, timestamp: i64, flags: c_int) c_int;
+pub extern fn av_seek_frame(s: *FormatContext, stream_index: c_int, timestamp: i64, flags: SEEK_FLAG) c_int;
 /// Prefer `FormatContext.flush`.
 pub extern fn avformat_flush(s: *FormatContext) c_int;
 /// Prefer `FormatContext.dump`
@@ -984,7 +984,7 @@ pub const FormatContext = extern struct {
         /// AV_TIME_BASE units.
         timestamp: i64,
         /// select direction and seeking mode
-        flags: c_int,
+        flags: SEEK_FLAG,
     ) Error!void {
         _ = try wrap(av_seek_frame(s, stream_index, timestamp, flags));
     }
@@ -2204,6 +2204,24 @@ pub const SEEK = packed struct(c_int) {
         CUR = std.posix.SEEK.CUR,
         END = std.posix.SEEK.END,
     };
+};
+
+pub const SEEK_FLAG = packed struct(c_int) {
+    /// Seek to closest frame with <= offset to specified one.
+    /// Overwise >=.
+    BACKWARD: bool = false,
+    /// Seeking based on file position in bytes.
+    /// Overwise based on timestamp in `Stream.time_base` units.
+    /// May not be supported by all demuxers.
+    BYTE: bool = false,
+    /// Seeks to any frame. Overwise only keyframe.
+    ANY: bool = false,
+    /// Seeking based on frame number and not timestamp.
+    /// Overwise based on timestamp in `Stream.time_base` units.
+    /// May not be supported by all demuxers.
+    FRAME: bool = false,
+
+    padding1: @Int(.unsigned, @bitSizeOf(c_int) - 4) = 0,
 };
 
 pub const Codec = extern struct {
