@@ -1419,26 +1419,26 @@ pub const Packet = extern struct {
 
     const Flags = packed struct(c_int) {
         /// The packet contains a keyframe.
-        KEY: bool,
+        KEY: bool = false,
         /// The packet content is corrupted.
-        CORRUPT: bool,
+        CORRUPT: bool = false,
         /// Flag is used to discard packets which are required to maintain valid
         /// decoder state but are not required for output and should be dropped
         /// after decoding.
-        DISCARD: bool,
+        DISCARD: bool = false,
         /// The packet comes from a trusted source.
         ///
         /// Otherwise-unsafe constructs such as arbitrary pointers to data
         /// outside the packet may be followed.
-        TRUSTED: bool,
+        TRUSTED: bool = false,
         /// Flag is used to indicate packets that contain frames that can
         /// be discarded by the decoder.  I.e. Non-reference frames.
-        DISPOSABLE: bool,
-        padding1: u8,
+        DISPOSABLE: bool = false,
+        padding1: u8 = 0,
 
         /// internal mux flag
-        UNCODED_FRAME: bool,
-        padding2: @Int(.unsigned, @bitSizeOf(c_int) - 14),
+        UNCODED_FRAME: bool = false,
+        padding2: @Int(.unsigned, @bitSizeOf(c_int) - 14) = 0,
 
         comptime {
             assert(0x2000 == 1 << @bitOffsetOf(Flags, "UNCODED_FRAME"));
@@ -1787,18 +1787,18 @@ pub const PixFmtDescriptor = extern struct {
 
     const Flags = packed struct(u64) {
         /// Pixel format is big-endian.
-        BE: bool,
+        BE: bool = false,
         /// Pixel format has a palette in data[1], values are indexes in this palette.
-        PAL: bool,
+        PAL: bool = false,
         /// All values of a component are bit-wise packed end to end.
-        BITSTREAM: bool,
+        BITSTREAM: bool = false,
         /// Pixel format is an HW accelerated format.
-        HWACCEL: bool,
+        HWACCEL: bool = false,
         /// At least one pixel component is not in the first data plane.
-        PLANAR: bool,
+        PLANAR: bool = false,
         /// The pixel format contains RGB-like data (as opposed to YUV/grayscale).
-        RGB: bool,
-        padding1: u1,
+        RGB: bool = false,
+        padding1: u1 = 0,
 
         /// The pixel format has an alpha channel. This is set on all formats that
         /// support alpha in some way, including AV_PIX_FMT_PAL8. The alpha is always
@@ -1807,15 +1807,15 @@ pub const PixFmtDescriptor = extern struct {
         /// If a codec or a filter does not support alpha, it should set all alpha to
         /// opaque, or use the equivalent pixel formats without alpha component, e.g.
         /// AV_PIX_FMT_RGB0 (or AV_PIX_FMT_RGB24 etc.) instead of AV_PIX_FMT_RGBA.
-        ALPHA: bool,
+        ALPHA: bool = false,
         /// The pixel format is following a Bayer pattern.
-        BAYER: bool,
+        BAYER: bool = false,
         /// The pixel format contains IEEE-754 floating point values. Precision (double,
         /// single, or half) should be determined by the pixel size (64, 32, or 16 bits).
-        FLOAT: bool,
+        FLOAT: bool = false,
         /// The pixel format contains XYZ-like data (as opposed to YUV/RGB/grayscale).
-        XYZ: bool,
-        padding2: u53,
+        XYZ: bool = false,
+        padding2: u53 = 0,
     };
 };
 
