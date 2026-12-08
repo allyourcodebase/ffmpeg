@@ -23,7 +23,7 @@ pub extern fn av_find_best_stream(
 /// Prefer `FormatContext.read_frame`.
 pub extern fn av_read_frame(s: *FormatContext, pkt: *Packet) c_int;
 /// Prefer `FormatContext.seek_frame`.
-pub extern fn av_seek_frame(s: *FormatContext, stream_index: c_int, timestamp: i64, flags: c_int) c_int;
+pub extern fn av_seek_frame(s: *FormatContext, stream_index: c_int, timestamp: i64, flags: SEEK_FLAG) c_int;
 /// Prefer `FormatContext.flush`.
 pub extern fn avformat_flush(s: *FormatContext) c_int;
 /// Prefer `FormatContext.dump`
@@ -225,6 +225,15 @@ pub extern fn av_samples_fill_arrays(audio_data: [*]?[*]u8, linesize: ?[*]c_int,
 
 /// Prefer `Rounding.rescale_rnd`
 pub extern fn av_rescale_rnd(a: i64, b: i64, c: i64, rounding: Rounding) i64;
+
+/// Prefer `PixFmtDescriptor.get`
+pub extern fn av_pix_fmt_desc_get(pix_fmt: PixelFormat) ?*const PixFmtDescriptor;
+
+/// Prefer `PixFmtDescriptor.bits_per_pixel`
+pub extern fn av_get_bits_per_pixel(pixdesc: *const PixFmtDescriptor) c_int;
+
+/// Prefer `PixFmtDescriptor.padded_bits_per_pixel`
+pub extern fn av_get_padded_bits_per_pixel(pixdesc: *const PixFmtDescriptor) c_int;
 
 /// Function pointer to a function to perform the transform.
 ///
@@ -975,7 +984,7 @@ pub const FormatContext = extern struct {
         /// AV_TIME_BASE units.
         timestamp: i64,
         /// select direction and seeking mode
-        flags: c_int,
+        flags: SEEK_FLAG,
     ) Error!void {
         _ = try wrap(av_seek_frame(s, stream_index, timestamp, flags));
     }
@@ -1380,7 +1389,7 @@ pub const Packet = extern struct {
     data: [*]u8,
     size: c_int,
     stream_index: c_int,
-    flags: c_int,
+    flags: Flags,
     side_data: [*]PacketSideData,
     side_data_elems: c_int,
     duration: i64,
@@ -1407,6 +1416,34 @@ pub const Packet = extern struct {
     /// Unreference the buffer referenced by the packet and reset the
     /// remaining packet fields to their default values.
     pub const unref = av_packet_unref;
+
+    const Flags = packed struct(c_int) {
+        /// The packet contains a keyframe.
+        KEY: bool = false,
+        /// The packet content is corrupted.
+        CORRUPT: bool = false,
+        /// Flag is used to discard packets which are required to maintain valid
+        /// decoder state but are not required for output and should be dropped
+        /// after decoding.
+        DISCARD: bool = false,
+        /// The packet comes from a trusted source.
+        ///
+        /// Otherwise-unsafe constructs such as arbitrary pointers to data
+        /// outside the packet may be followed.
+        TRUSTED: bool = false,
+        /// Flag is used to indicate packets that contain frames that can
+        /// be discarded by the decoder.  I.e. Non-reference frames.
+        DISPOSABLE: bool = false,
+        padding1: u8 = 0,
+
+        /// internal mux flag
+        UNCODED_FRAME: bool = false,
+        padding2: @Int(.unsigned, @bitSizeOf(c_int) - 14) = 0,
+
+        comptime {
+            assert(0x2000 == 1 << @bitOffsetOf(Flags, "UNCODED_FRAME"));
+        }
+    };
 };
 
 pub const DeviceInfoList = opaque {};
@@ -1703,6 +1740,99 @@ pub const PixelFormat = enum(c_int) {
     P412LE = 225,
     GBRAP14BE = 226,
     GBRAP14LE = 227,
+};
+
+pub const PixFmtDescriptor = extern struct {
+    name: [*:0]const u8,
+    /// Number of elements in `comp` field.
+    nb_components: u8,
+    /// Amount to shift the luma width right to find the chroma width.
+    /// For YV12 this is 1 for example.
+    /// chroma_width = AV_CEIL_RSHIFT(luma_width, log2_chroma_w)
+    /// The note above is needed to ensure rounding up.
+    /// This value only refers to the chroma components.
+    log2_chroma_w: u8,
+    /// Amount to shift the luma height right to find the chroma height.
+    /// For YV12 this is 1 for example.
+    /// chroma_height= AV_CEIL_RSHIFT(luma_height, log2_chroma_h)
+    /// The note above is needed to ensure rounding up.
+    /// This value only refers to the chroma components.
+    log2_chroma_h: u8,
+    flags: Flags,
+    /// Parameters that describe how pixels are packed.
+    /// If the format has 1 or 2 components, then luma is 0.
+    /// If the format has 3 or 4 components:
+    ///   if the RGB flag is set then 0 is red, 1 is green and 2 is blue;
+    ///   otherwise 0 is luma, 1 is chroma-U and 2 is chroma-V.
+    ///
+    /// If present, the Alpha channel is always the last component.
+    comp: [4]ComponentDescriptor,
+    /// Alternative comma-separated names.
+    alias: ?[*:0]const u8,
+
+    /// Returns `null` if pixel format is unknown.
+    pub const get = av_pix_fmt_desc_get;
+    /// Return the number of bits per pixel used by the pixel format
+    /// described by pixdesc. Note that this is not the same as the number
+    /// of bits per sample.
+    ///
+    /// The returned number of bits refers to the number of bits actually
+    /// used for storing the pixel information, that is padding bits are
+    /// not counted.
+    pub const bits_per_pixel = av_get_bits_per_pixel;
+
+    /// Return the number of bits per pixel for the pixel format
+    /// described by pixdesc, including any padding or unused bits.
+    pub const padded_bits_per_pixel = av_get_bits_per_pixel;
+
+    const Flags = packed struct(u64) {
+        /// Pixel format is big-endian.
+        BE: bool = false,
+        /// Pixel format has a palette in data[1], values are indexes in this palette.
+        PAL: bool = false,
+        /// All values of a component are bit-wise packed end to end.
+        BITSTREAM: bool = false,
+        /// Pixel format is an HW accelerated format.
+        HWACCEL: bool = false,
+        /// At least one pixel component is not in the first data plane.
+        PLANAR: bool = false,
+        /// The pixel format contains RGB-like data (as opposed to YUV/grayscale).
+        RGB: bool = false,
+        padding1: u1 = 0,
+
+        /// The pixel format has an alpha channel. This is set on all formats that
+        /// support alpha in some way, including AV_PIX_FMT_PAL8. The alpha is always
+        /// straight, never pre-multiplied.
+        ///
+        /// If a codec or a filter does not support alpha, it should set all alpha to
+        /// opaque, or use the equivalent pixel formats without alpha component, e.g.
+        /// AV_PIX_FMT_RGB0 (or AV_PIX_FMT_RGB24 etc.) instead of AV_PIX_FMT_RGBA.
+        ALPHA: bool = false,
+        /// The pixel format is following a Bayer pattern.
+        BAYER: bool = false,
+        /// The pixel format contains IEEE-754 floating point values. Precision (double,
+        /// single, or half) should be determined by the pixel size (64, 32, or 16 bits).
+        FLOAT: bool = false,
+        /// The pixel format contains XYZ-like data (as opposed to YUV/RGB/grayscale).
+        XYZ: bool = false,
+        padding2: u53 = 0,
+    };
+};
+
+pub const ComponentDescriptor = extern struct {
+    /// Which of the 4 planes contains the component.
+    plane: c_int,
+    /// Number of elements between 2 horizontally consecutive pixels.
+    /// Elements are bits for bitstream formats, bytes otherwise.
+    step: c_int,
+    /// Number of elements before the component of the first pixel.
+    /// Elements are bits for bitstream formats, bytes otherwise.
+    offset: c_int,
+    /// Number of least significant bits that must be shifted away
+    /// to get the value.
+    shift: c_int,
+    /// Number of bits in the component.
+    depth: c_int,
 };
 
 pub const SampleFormat = enum(c_int) {
@@ -2074,6 +2204,24 @@ pub const SEEK = packed struct(c_int) {
         CUR = std.posix.SEEK.CUR,
         END = std.posix.SEEK.END,
     };
+};
+
+pub const SEEK_FLAG = packed struct(c_int) {
+    /// Seek to closest frame with <= offset to specified one.
+    /// Overwise >=.
+    BACKWARD: bool = false,
+    /// Seeking based on file position in bytes.
+    /// Overwise based on timestamp in `Stream.time_base` units.
+    /// May not be supported by all demuxers.
+    BYTE: bool = false,
+    /// Seeks to any frame. Overwise only keyframe.
+    ANY: bool = false,
+    /// Seeking based on frame number and not timestamp.
+    /// Overwise based on timestamp in `Stream.time_base` units.
+    /// May not be supported by all demuxers.
+    FRAME: bool = false,
+
+    padding1: @Int(.unsigned, @bitSizeOf(c_int) - 4) = 0,
 };
 
 pub const Codec = extern struct {
