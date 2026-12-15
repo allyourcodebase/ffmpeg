@@ -12,27 +12,35 @@ API usage examples.
 
 ## Usage
 
+1. Update `build.zig.zon`:
+
 ```
-zig fetch --save=ffmpeg https://github.com/allyourcodebase/ffmpeg/archive/refs/tags/7.0.1-5.tar.gz
+zig fetch --save https://github.com/allyourcodebase/ffmpeg#10.0.x
 ```
+
+1. Update `build.zig`:
 
 ```zig
-// build.zig
-const ffmpeg_dep = b.dependency("ffmpeg", .{.target = target, .optimize = optimize});
+if (b.systemIntegrationOption("ffmpeg", .{})) {
+    exe.root_module.linkSystemLibrary("avcodec", .{});
+    exe.root_module.linkSystemLibrary("avfilter", .{});
+    exe.root_module.linkSystemLibrary("avformat", .{});
+    exe.root_module.linkSystemLibrary("avutil", .{});
+    exe.root_module.linkSystemLibrary("swresample", .{});
+    exe.root_module.linkSystemLibrary("swscale", .{});
+} else {
+    const ffmpeg_dep = b.dependency("ffmpeg", .{
+        .target = target,
+        .optimize = optimize,
+    });
+
+    // If you just want to link ffmpeg:
+    exe.linkLibrary(ffmpeg_dep.artifact("ffmpeg"));
+
+    // If you want zig bindings with `@import("ffmpeg")`:
+    exe.root_module.addImport("ffmpeg", ffmpeg_dep.module("av"));
+}
 ```
-
-Choose one:
-
-- Just link ffmpeg:
-
-  ```zig
-  exe.root_module.linkLibrary(ffmpeg_dep.artifact("ffmpeg"));
-  ```
-- Add zig bindings with `@import("ffmpeg")`
-  
-  ```zig
-  exe.root_module.addImport("ffmpeg", ffmpeg_dep.module("av"));
-  ```
 
 ## Differences from Upstream
 
