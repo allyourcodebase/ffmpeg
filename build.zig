@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
 
     const tls = b.option(Tls, "tls", "Enable tls support using the specified library") orelse .disabled;
 
-    const libz_dep = b.dependency("libz", .{
+    const zlib_dep = b.dependency("zlib", .{
         .target = target,
         .optimize = optimize,
     });
@@ -43,7 +43,7 @@ pub fn build(b: *std.Build) void {
         .omit_frame_pointer = omit_frame_pointer,
         .pic = pic,
     }) });
-    lib.root_module.linkLibrary(libz_dep.artifact("z"));
+    lib.root_module.linkLibrary(zlib_dep.artifact("z"));
     if (lazy_mbedtls_dep) |mbedtls_dep| lib.root_module.linkLibrary(mbedtls_dep.artifact("mbedtls"));
     if (lazy_openssl_dep) |openssl_dep| lib.root_module.linkLibrary(openssl_dep.artifact("openssl"));
     lib.root_module.linkLibrary(libmp3lame_dep.artifact("mp3lame"));

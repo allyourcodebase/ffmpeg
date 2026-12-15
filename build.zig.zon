@@ -7,9 +7,9 @@
     .minimum_zig_version = "0.18.0-dev.748+cb6f0c25f",
 
     .dependencies = .{
-        .libz = .{
-            .url = "https://github.com/allyourcodebase/zlib/archive/4c7c61e452b5086bdf571d06b9efdc77d8124e2a.tar.gz",
-            .hash = "zlib-2.0.0+1.3.2-ZZQ7lTERAAAVMpRUpMKNUAri9uNfXQfv1jq9x1XvxQ-N",
+        .zlib = .{
+            .url = "git+https://github.com/allyourcodebase/zlib?ref=2.0.x#797837595b305314d2219c89b02f26c4fe454cba",
+            .hash = "zlib-2.0.1+1.4.0-ZZQ7lS8RAAACYlN3_3gbjgO4ioDforu27m_C8T5C8Kkb",
         },
         .mbedtls = .{
             .url = "git+https://github.com/allyourcodebase/mbedtls#3aa71a19acc173ae57b6a1114d62f2fdfd22960c",
