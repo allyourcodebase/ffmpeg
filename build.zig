@@ -19,10 +19,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) else null;
-    const lazy_openssl_dep = if (tls == .openssl) ffmpeg_build.lazyDependency("openssl", .{
-        .target = target,
-        .optimize = optimize,
-    }) else null;
     const libmp3lame_dep = ffmpeg_build.dependency("libmp3lame", .{
         .target = target,
         .optimize = optimize,
@@ -47,7 +43,6 @@ pub fn build(b: *std.Build) void {
     }) });
     lib.root_module.linkLibrary(zlib_dep.artifact("z"));
     if (lazy_mbedtls_dep) |mbedtls_dep| lib.root_module.linkLibrary(mbedtls_dep.artifact("mbedtls"));
-    if (lazy_openssl_dep) |openssl_dep| lib.root_module.linkLibrary(openssl_dep.artifact("openssl"));
     lib.root_module.linkLibrary(libmp3lame_dep.artifact("mp3lame"));
     lib.root_module.linkLibrary(libvorbis_dep.artifact("vorbis"));
     lib.root_module.linkLibrary(libogg_dep.artifact("ogg"));
@@ -693,7 +688,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_OHCODEC = false,
         .CONFIG_OPENAL = false,
         .CONFIG_OPENGL = false,
-        .CONFIG_OPENSSL = tls == .openssl,
+        .CONFIG_OPENSSL = false,
         .CONFIG_POCKETSPHINX = false,
         .CONFIG_VAPOURSYNTH = false,
         .CONFIG_VULKAN_STATIC = false,
@@ -3473,7 +3468,6 @@ const Tls = enum {
     gnutls,
     libtls,
     mbedtls,
-    openssl,
     schannel,
     securetransport,
 };

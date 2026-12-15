@@ -16,11 +16,6 @@
             .hash = "mbedtls-3.6.4-E4NUR2wWAAAUSvVbho9aaU31-e4D8glu9l1VfxKezBkV",
             .lazy = true,
         },
-        .openssl = .{
-            .url = "git+https://github.com/allyourcodebase/openssl#0ac677650d43eadf669067d050992118b13338d2",
-            .hash = "openssl-3.3.2-TC9C3Ze3ZABaKR5hc8KRnRPhTClKrKQKqTnXTUYkvmSR",
-            .lazy = true,
-        },
 
         .libmp3lame = .{
             .url = "https://github.com/andrewrk/libmp3lame/archive/b787c670c9b7eb8a2be41f1738b1f0c48d914b3a.tar.gz",
