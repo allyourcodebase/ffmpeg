@@ -18,7 +18,7 @@ API usage examples.
 zig fetch --save https://github.com/allyourcodebase/ffmpeg#10.0.x
 ```
 
-1. Update `build.zig`:
+2. Update `build.zig`:
 
 ```zig
 if (b.systemIntegrationOption("ffmpeg", .{})) {
