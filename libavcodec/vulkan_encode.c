@@ -843,14 +843,6 @@ av_cold int ff_vulkan_encode_init(AVCodecContext *avctx, FFVulkanEncodeContext *
         return AVERROR(EINVAL);
     }
 
-    if ((ctx->enc_caps.supportedEncodeFeedbackFlags & feedback_flags) !=
-        feedback_flags) {
-        av_log (avctx, AV_LOG_ERROR,
-                "Driver does not support required encode feedback flags "
-                "(BUFFER_OFFSET and BYTES_WRITTEN).\n");
-        return AVERROR(ENOTSUP);
-    }
-
     ctx->base.op = &vulkan_base_encode_ops;
     ctx->codec = codec;
 

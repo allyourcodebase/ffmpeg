@@ -413,9 +413,6 @@ static int config_output(AVFilterLink *outlink)
     lilv_instance_activate(s->instance);
     s->instance_activated = 1;
 
-    lilv_instance_activate(s->instance);
-    s->instance_activated = 1;
-
     return 0;
 }
 
