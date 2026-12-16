@@ -7273,7 +7273,7 @@ const all_sources = [_][]const u8{
     "libswscale/swscale_unscaled.c",
     "libswscale/uops.c",
     "libswscale/uops_backend.c",
-    "libswscale/uops_macros_gen.c",
+    //"libswscale/uops_macros_gen.c",
     "libswscale/uops_tmpl.c",
     "libswscale/utils.c",
     "libswscale/version.c",
