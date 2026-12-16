@@ -7,7 +7,10 @@ pub fn build(b: *std.Build) void {
     const is_darwin = t.os.tag.isDarwin();
     const is_windows = t.os.tag == .windows;
 
+    const network = b.option(bool, "network", "Enable networking") orelse false;
     const tls = b.option(Tls, "tls", "Enable tls support using the specified library") orelse .disabled;
+
+    if (!network and tls != .disabled) std.debug.panic("tls requires network", .{});
 
     const ffmpeg_build = b.createNamespace();
 
@@ -756,7 +759,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_IAMF = true,
         .CONFIG_LSP = true,
         .CONFIG_PIXELUTILS = true,
-        .CONFIG_NETWORK = true,
+        .CONFIG_NETWORK = network,
         .CONFIG_AUTODETECT = false,
         .CONFIG_FONTCONFIG = false,
         .CONFIG_LARGE_TESTS = true,
@@ -878,8 +881,8 @@ pub fn build(b: *std.Build) void {
         .CONFIG_RANGECODER = true,
         .CONFIG_RIFFDEC = true,
         .CONFIG_RIFFENC = true,
-        .CONFIG_RTPDEC = true,
-        .CONFIG_RTPENC_CHAIN = true,
+        .CONFIG_RTPDEC = network,
+        .CONFIG_RTPENC_CHAIN = network,
         .CONFIG_RV34DSP = true,
         .CONFIG_SCENE_SAD = true,
         .CONFIG_SINEWIN = true,
@@ -2907,11 +2910,11 @@ pub fn build(b: *std.Build) void {
         .CONFIG_RPL_DEMUXER = true,
         .CONFIG_RSD_DEMUXER = true,
         .CONFIG_RSO_DEMUXER = true,
-        .CONFIG_RTP_DEMUXER = true,
-        .CONFIG_RTSP_DEMUXER = true,
+        .CONFIG_RTP_DEMUXER = network,
+        .CONFIG_RTSP_DEMUXER = network,
         .CONFIG_S337M_DEMUXER = true,
         .CONFIG_SAMI_DEMUXER = true,
-        .CONFIG_SAP_DEMUXER = true,
+        .CONFIG_SAP_DEMUXER = network,
         .CONFIG_SBC_DEMUXER = true,
         .CONFIG_SBG_DEMUXER = true,
         .CONFIG_SCC_DEMUXER = true,
@@ -3181,10 +3184,10 @@ pub fn build(b: *std.Build) void {
         .CONFIG_RM_MUXER = true,
         .CONFIG_ROQ_MUXER = true,
         .CONFIG_RSO_MUXER = true,
-        .CONFIG_RTP_MUXER = true,
-        .CONFIG_RTP_MPEGTS_MUXER = true,
-        .CONFIG_RTSP_MUXER = true,
-        .CONFIG_SAP_MUXER = true,
+        .CONFIG_RTP_MUXER = network,
+        .CONFIG_RTP_MPEGTS_MUXER = network,
+        .CONFIG_RTSP_MUXER = network,
+        .CONFIG_SAP_MUXER = network,
         .CONFIG_SBC_MUXER = true,
         .CONFIG_SCC_MUXER = true,
         .CONFIG_SEGAFILM_MUXER = true,
@@ -3234,38 +3237,38 @@ pub fn build(b: *std.Build) void {
         .CONFIG_DATA_PROTOCOL = true,
         .CONFIG_FD_PROTOCOL = true,
         .CONFIG_FFRTMPCRYPT_PROTOCOL = false,
-        .CONFIG_FFRTMPHTTP_PROTOCOL = true,
+        .CONFIG_FFRTMPHTTP_PROTOCOL = network,
         .CONFIG_FILE_PROTOCOL = true,
-        .CONFIG_FTP_PROTOCOL = true,
-        .CONFIG_GOPHER_PROTOCOL = true,
+        .CONFIG_FTP_PROTOCOL = network,
+        .CONFIG_GOPHER_PROTOCOL = network,
         .CONFIG_GOPHERS_PROTOCOL = false,
-        .CONFIG_HTTP_PROTOCOL = true,
-        .CONFIG_HTTPPROXY_PROTOCOL = true,
+        .CONFIG_HTTP_PROTOCOL = network,
+        .CONFIG_HTTPPROXY_PROTOCOL = network,
         .CONFIG_HTTPS_PROTOCOL = tls != .disabled,
-        .CONFIG_ICECAST_PROTOCOL = true,
-        .CONFIG_MMSH_PROTOCOL = true,
-        .CONFIG_MMST_PROTOCOL = true,
+        .CONFIG_ICECAST_PROTOCOL = network,
+        .CONFIG_MMSH_PROTOCOL = network,
+        .CONFIG_MMST_PROTOCOL = network,
         .CONFIG_MD5_PROTOCOL = true,
         .CONFIG_PIPE_PROTOCOL = true,
         .CONFIG_PROMPEG_PROTOCOL = true,
-        .CONFIG_RTMP_PROTOCOL = true,
+        .CONFIG_RTMP_PROTOCOL = network,
         .CONFIG_RTMPE_PROTOCOL = false,
         .CONFIG_RTMPS_PROTOCOL = false,
-        .CONFIG_RTMPT_PROTOCOL = true,
+        .CONFIG_RTMPT_PROTOCOL = network,
         .CONFIG_RTMPTE_PROTOCOL = false,
         .CONFIG_RTMPTS_PROTOCOL = false,
-        .CONFIG_RTP_PROTOCOL = true,
+        .CONFIG_RTP_PROTOCOL = network,
         .CONFIG_SHARED_PROTOCOL = true,
         .CONFIG_SCTP_PROTOCOL = false,
         .CONFIG_SRTP_PROTOCOL = true,
         .CONFIG_SUBFILE_PROTOCOL = true,
         .CONFIG_TEE_PROTOCOL = true,
-        .CONFIG_TCP_PROTOCOL = true,
+        .CONFIG_TCP_PROTOCOL = network,
         .CONFIG_TLS_PROTOCOL = tls != .disabled,
         .CONFIG_DTLS_PROTOCOL = false,
-        .CONFIG_UDP_PROTOCOL = true,
-        .CONFIG_UDPLITE_PROTOCOL = true,
-        .CONFIG_UNIX_PROTOCOL = !is_windows,
+        .CONFIG_UDP_PROTOCOL = network,
+        .CONFIG_UDPLITE_PROTOCOL = network,
+        .CONFIG_UNIX_PROTOCOL = network and !is_windows,
         .CONFIG_LIBAMQP_PROTOCOL = false,
         .CONFIG_LIBCURL_PROTOCOL = false,
         .CONFIG_LIBRIST_PROTOCOL = false,
@@ -3294,7 +3297,7 @@ pub fn build(b: *std.Build) void {
         .include_path = "config_components.asm",
     }, config_components_values);
 
-    const sources = categorizeSources(b.allocator, t, tls);
+    const sources = categorizeSources(b.allocator, t, network, tls);
 
     lib.root_module.addCSourceFiles(.{
         .files = sources.avcodec,
@@ -3332,7 +3335,7 @@ pub fn build(b: *std.Build) void {
             const nasm_args = nasmArgs(t);
 
             for (all_sources) |prefixed_path| {
-                const input_file = stripTargetPrefix(t, prefixed_path) orelse continue;
+                const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
                 if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
 
                 const output_basename = basenameNewExtension(b, input_file, ".o");
@@ -3436,16 +3439,30 @@ fn nasmArgs(t: std.Target) []const []const u8 {
     };
 }
 
-/// `/L/` is Linux, `/W/` Windows, `/U/` every target but Windows.
-fn stripTargetPrefix(t: std.Target, prefixed_path: []const u8) ?[]const u8 {
-    if (std.mem.startsWith(u8, prefixed_path, "/L/")) {
-        return if (t.os.tag == .linux) prefixed_path["/L/".len..] else null;
+/// * `/L/` Linux
+/// * `/W/` Windows
+/// * `/U/` every target but Windows
+/// * `/N/` requires networking
+/// * `/WN/` requires networking, Windows
+/// * `/UN/` requires networking, every target but Windows
+fn stripTargetPrefix(t: std.Target, network: bool, prefixed_path: []const u8) ?[]const u8 {
+    if (std.mem.cutPrefix(u8, prefixed_path, "/L/")) |rest| {
+        return if (t.os.tag == .linux) rest else null;
     }
-    if (std.mem.startsWith(u8, prefixed_path, "/W/")) {
-        return if (t.os.tag == .windows) prefixed_path["/W/".len..] else null;
+    if (std.mem.cutPrefix(u8, prefixed_path, "/W/")) |rest| {
+        return if (t.os.tag == .windows) rest else null;
     }
-    if (std.mem.startsWith(u8, prefixed_path, "/U/")) {
-        return if (t.os.tag != .windows) prefixed_path["/U/".len..] else null;
+    if (std.mem.cutPrefix(u8, prefixed_path, "/U/")) |rest| {
+        return if (t.os.tag != .windows) rest else null;
+    }
+    if (std.mem.cutPrefix(u8, prefixed_path, "/N/")) |rest| {
+        return if (network) rest else null;
+    }
+    if (std.mem.cutPrefix(u8, prefixed_path, "/WN/")) |rest| {
+        return if (t.os.tag == .windows and network) rest else null;
+    }
+    if (std.mem.cutPrefix(u8, prefixed_path, "/UN/")) |rest| {
+        return if (t.os.tag != .windows and network) rest else null;
     }
     return prefixed_path;
 }
@@ -3509,7 +3526,7 @@ const CategorizedSources = struct {
 };
 
 /// For x86, files ending in .asm are omitted.
-fn categorizeSources(ally: std.mem.Allocator, target: std.Target, tls: Tls) CategorizedSources {
+fn categorizeSources(ally: std.mem.Allocator, target: std.Target, network: bool, tls: Tls) CategorizedSources {
     const field_names = @typeInfo(CategorizedSources).@"struct".field_names;
 
     var libs: [field_names.len]struct {
@@ -3521,7 +3538,7 @@ fn categorizeSources(ally: std.mem.Allocator, target: std.Target, tls: Tls) Cate
         libs[i] = .{ .prefix = "lib" ++ field_name ++ "/" };
     }
     for (all_sources) |prefixed_path| {
-        const path = stripTargetPrefix(target, prefixed_path) orelse continue;
+        const path = stripTargetPrefix(target, network, prefixed_path) orelse continue;
 
         const lib = for (&libs) |*lib| {
             if (std.mem.startsWith(u8, path, lib.prefix))
@@ -6576,7 +6593,7 @@ const all_sources = [_][]const u8{
     "libavformat/hlsenc.c",
     "libavformat/hlsplaylist.c",
     "libavformat/hnm.c",
-    "libavformat/http.c",
+    "/N/libavformat/http.c",
     "libavformat/httpauth.c",
     "libavformat/httpcookie.c",
     "libavformat/hxvs.c",
@@ -6607,7 +6624,7 @@ const all_sources = [_][]const u8{
     "libavformat/img2enc.c",
     "libavformat/imx.c",
     "libavformat/ingenientdec.c",
-    "libavformat/ip.c",
+    "/N/libavformat/ip.c",
     "libavformat/ipfsgateway.c",
     "libavformat/ipmovie.c",
     "libavformat/ipudec.c",
@@ -6720,7 +6737,7 @@ const all_sources = [_][]const u8{
     "libavformat/mxg.c",
     "libavformat/nal.c",
     "libavformat/ncdec.c",
-    "libavformat/network.c",
+    "/N/libavformat/network.c",
     "libavformat/nistspheredec.c",
     "libavformat/nspdec.c",
     "libavformat/nsvdec.c",
@@ -6799,62 +6816,62 @@ const all_sources = [_][]const u8{
     "libavformat/rtmphttp.c",
     "libavformat/rtmppkt.c",
     "libavformat/rtmpproto.c",
-    "libavformat/rtp.c",
-    "libavformat/rtpdec.c",
-    "libavformat/rtpdec_ac3.c",
-    "libavformat/rtpdec_amr.c",
-    "libavformat/rtpdec_asf.c",
-    "libavformat/rtpdec_av1.c",
-    "libavformat/rtpdec_dv.c",
-    "libavformat/rtpdec_g726.c",
-    "libavformat/rtpdec_h261.c",
-    "libavformat/rtpdec_h263.c",
-    "libavformat/rtpdec_h263_rfc2190.c",
-    "libavformat/rtpdec_h264.c",
-    "libavformat/rtpdec_hevc.c",
-    "libavformat/rtpdec_ilbc.c",
-    "libavformat/rtpdec_jpeg.c",
-    "libavformat/rtpdec_latm.c",
-    "libavformat/rtpdec_mpa_robust.c",
-    "libavformat/rtpdec_mpeg12.c",
-    "libavformat/rtpdec_mpeg4.c",
-    "libavformat/rtpdec_mpegts.c",
-    "libavformat/rtpdec_opus.c",
-    "libavformat/rtpdec_qcelp.c",
-    "libavformat/rtpdec_qdm2.c",
-    "libavformat/rtpdec_qt.c",
-    "libavformat/rtpdec_rfc4175.c",
-    "libavformat/rtpdec_svq3.c",
-    "libavformat/rtpdec_vc2hq.c",
-    "libavformat/rtpdec_vp8.c",
-    "libavformat/rtpdec_vp9.c",
-    "libavformat/rtpdec_xiph.c",
-    "libavformat/rtpenc.c",
-    "libavformat/rtpenc_aac.c",
-    "libavformat/rtpenc_amr.c",
-    "libavformat/rtpenc_av1.c",
-    "libavformat/rtpenc_chain.c",
-    "libavformat/rtpenc_h261.c",
-    "libavformat/rtpenc_h263.c",
-    "libavformat/rtpenc_h263_rfc2190.c",
-    "libavformat/rtpenc_h264_hevc.c",
-    "libavformat/rtpenc_jpeg.c",
-    "libavformat/rtpenc_latm.c",
-    "libavformat/rtpenc_mpegts.c",
-    "libavformat/rtpenc_mpv.c",
-    "libavformat/rtpenc_rfc4175.c",
-    "libavformat/rtpenc_vc2hq.c",
-    "libavformat/rtpenc_vp8.c",
-    "libavformat/rtpenc_vp9.c",
-    "libavformat/rtpenc_xiph.c",
-    "libavformat/rtpproto.c",
-    "libavformat/rtsp.c",
-    "libavformat/rtspdec.c",
-    "libavformat/rtspenc.c",
+    "/N/libavformat/rtp.c",
+    "/N/libavformat/rtpdec.c",
+    "/N/libavformat/rtpdec_ac3.c",
+    "/N/libavformat/rtpdec_amr.c",
+    "/N/libavformat/rtpdec_asf.c",
+    "/N/libavformat/rtpdec_av1.c",
+    "/N/libavformat/rtpdec_dv.c",
+    "/N/libavformat/rtpdec_g726.c",
+    "/N/libavformat/rtpdec_h261.c",
+    "/N/libavformat/rtpdec_h263.c",
+    "/N/libavformat/rtpdec_h263_rfc2190.c",
+    "/N/libavformat/rtpdec_h264.c",
+    "/N/libavformat/rtpdec_hevc.c",
+    "/N/libavformat/rtpdec_ilbc.c",
+    "/N/libavformat/rtpdec_jpeg.c",
+    "/N/libavformat/rtpdec_latm.c",
+    "/N/libavformat/rtpdec_mpa_robust.c",
+    "/N/libavformat/rtpdec_mpeg12.c",
+    "/N/libavformat/rtpdec_mpeg4.c",
+    "/N/libavformat/rtpdec_mpegts.c",
+    "/N/libavformat/rtpdec_opus.c",
+    "/N/libavformat/rtpdec_qcelp.c",
+    "/N/libavformat/rtpdec_qdm2.c",
+    "/N/libavformat/rtpdec_qt.c",
+    "/N/libavformat/rtpdec_rfc4175.c",
+    "/N/libavformat/rtpdec_svq3.c",
+    "/N/libavformat/rtpdec_vc2hq.c",
+    "/N/libavformat/rtpdec_vp8.c",
+    "/N/libavformat/rtpdec_vp9.c",
+    "/N/libavformat/rtpdec_xiph.c",
+    "/N/libavformat/rtpenc.c",
+    "/N/libavformat/rtpenc_aac.c",
+    "/N/libavformat/rtpenc_amr.c",
+    "/N/libavformat/rtpenc_av1.c",
+    "/N/libavformat/rtpenc_chain.c",
+    "/N/libavformat/rtpenc_h261.c",
+    "/N/libavformat/rtpenc_h263.c",
+    "/N/libavformat/rtpenc_h263_rfc2190.c",
+    "/N/libavformat/rtpenc_h264_hevc.c",
+    "/N/libavformat/rtpenc_jpeg.c",
+    "/N/libavformat/rtpenc_latm.c",
+    "/N/libavformat/rtpenc_mpegts.c",
+    "/N/libavformat/rtpenc_mpv.c",
+    "/N/libavformat/rtpenc_rfc4175.c",
+    "/N/libavformat/rtpenc_vc2hq.c",
+    "/N/libavformat/rtpenc_vp8.c",
+    "/N/libavformat/rtpenc_vp9.c",
+    "/N/libavformat/rtpenc_xiph.c",
+    "/N/libavformat/rtpproto.c",
+    "/N/libavformat/rtsp.c",
+    "/N/libavformat/rtspdec.c",
+    "/N/libavformat/rtspenc.c",
     "libavformat/s337m.c",
     "libavformat/samidec.c",
-    "libavformat/sapdec.c",
-    "libavformat/sapenc.c",
+    "/N/libavformat/sapdec.c",
+    "/N/libavformat/sapenc.c",
     "libavformat/sauce.c",
     "libavformat/sbcdec.c",
     "libavformat/sbgdec.c",
@@ -6906,20 +6923,20 @@ const all_sources = [_][]const u8{
     "libavformat/swfdec.c",
     "libavformat/swfenc.c",
     "libavformat/takdec.c",
-    "libavformat/tcp.c",
+    "/N/libavformat/tcp.c",
     "libavformat/tedcaptionsdec.c",
     "libavformat/tee.c",
     "libavformat/tee_common.c",
     "libavformat/teeproto.c",
     "libavformat/thp.c",
     "libavformat/tiertexseq.c",
-    "libavformat/tls.c",
-    "libavformat/tls_gnutls.c",
-    "libavformat/tls_libtls.c",
-    "libavformat/tls_mbedtls.c",
-    "libavformat/tls_openssl.c",
-    "/W/libavformat/tls_schannel.c",
-    "libavformat/tls_securetransport.c",
+    "/N/libavformat/tls.c",
+    "/N/libavformat/tls_gnutls.c",
+    "/N/libavformat/tls_libtls.c",
+    "/N/libavformat/tls_mbedtls.c",
+    "/N/libavformat/tls_openssl.c",
+    "/WN/libavformat/tls_schannel.c",
+    "/N/libavformat/tls_securetransport.c",
     "libavformat/tmv.c",
     // "libavformat/to_upper4.c", redundant with libavcodec
     "libavformat/tta.c",
@@ -6928,9 +6945,9 @@ const all_sources = [_][]const u8{
     "libavformat/tty.c",
     "libavformat/txd.c",
     "libavformat/ty.c",
-    "libavformat/udp.c",
+    "/N/libavformat/udp.c",
     "libavformat/uncodedframecrcenc.c",
-    "/U/libavformat/unix.c",
+    "/UN/libavformat/unix.c",
     "libavformat/url.c",
     "libavformat/urldecode.c",
     "libavformat/usmdec.c",

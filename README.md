@@ -87,6 +87,7 @@ released upstream.
    * `/L` prefix means Linux-only
    * `/W` prefix means Windows-only
    * `/U` prefix means every target except Windows
+   * `/N` prefix means requires networking
 4. Run `./configure --prefix=$HOME/local/ffmpeg --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-programs --enable-libmp3lame --enable-libvorbis --disable-shared --enable-static`
    against upstream and diff the generated `config.h` file to the one generated
    by this build script. Apply appropriate changes to `build.zig`.
