@@ -54,8 +54,8 @@ static const char *const var_names[] = {
     "STARTT",      ///< time at start of movie
     "T",           ///< original time in the file of the frame
     "TB",          ///< timebase
-    "RTCTIME",     ///< wallclock (RTC) time in micro seconds
-    "RTCSTART",    ///< wallclock (RTC) time at the start of the movie in micro seconds
+    "RTCTIME",     ///< wallclock (RTC) time in microseconds
+    "RTCSTART",    ///< wallclock (RTC) time at the start of the movie in microseconds
     "S",           //   Number of samples in the current frame
     "SR",          //   Audio sample rate
     "FR",          ///< defined only for constant frame-rate video
@@ -161,7 +161,7 @@ static int config_output_video(AVFilterLink *outlink)
 static inline char *double2int64str(char *buf, double v)
 {
     if (isnan(v)) snprintf(buf, BUF_SIZE, "nan");
-    else          snprintf(buf, BUF_SIZE, "%"PRId64, (int64_t)v);
+    else          snprintf(buf, BUF_SIZE, "%"PRId64, D2TS(v));
     return buf;
 }
 
@@ -350,6 +350,7 @@ const FFFilter ff_vf_setpts = {
 
     FILTER_INPUTS(avfilter_vf_setpts_inputs),
     FILTER_OUTPUTS(outputs_video),
+    .flags_internal = FF_FILTER_FLAG_DYNAMIC_FRAME_PARAMS,
 };
 #endif /* CONFIG_SETPTS_FILTER */
 

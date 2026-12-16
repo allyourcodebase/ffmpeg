@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "libavutil/attributes.h"
 #include "libavutil/avassert.h"
 #include "libavutil/hdr_dynamic_metadata.h"
 #include "libavutil/mastering_display_metadata.h"
@@ -31,10 +32,6 @@
 #if CONFIG_UNSTABLE
 #include "libavutil/hwcontext.h"
 #endif
-
-#define Q(N) ((AVRational) { N, 1 })
-#define Q0   Q(0)
-#define Q1   Q(1)
 
 #define RET(x)                                                                 \
     do {                                                                       \
@@ -305,6 +302,42 @@ int sws_isSupportedEndiannessConversion(enum AVPixelFormat pix_fmt)
     legacy_format_entries[pix_fmt].is_supported_endianness : 0;
 }
 
+static void sanitize_fmt(SwsFormat *fmt, const AVPixFmtDescriptor *desc)
+{
+    if (desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BAYER)) {
+        /* RGB-like family */
+        fmt->csp   = AVCOL_SPC_RGB;
+        fmt->range = AVCOL_RANGE_JPEG;
+    } else if (desc->flags & AV_PIX_FMT_FLAG_XYZ) {
+        fmt->csp   = AVCOL_SPC_UNSPECIFIED;
+        fmt->color = (SwsColor) {
+            .prim = AVCOL_PRI_BT709, /* swscale currently hard-codes this XYZ matrix */
+            .trc  = AVCOL_TRC_SMPTE428,
+        };
+    } else if (desc->nb_components < 3) {
+        /* Grayscale formats */
+        fmt->color.prim = AVCOL_PRI_UNSPECIFIED;
+        fmt->csp        = AVCOL_SPC_UNSPECIFIED;
+        if (desc->flags & AV_PIX_FMT_FLAG_FLOAT)
+            fmt->range = AVCOL_RANGE_UNSPECIFIED;
+        else
+            fmt->range = AVCOL_RANGE_JPEG; // FIXME: this restriction should be lifted
+    }
+
+    switch (av_pix_fmt_desc_get_id(desc)) {
+    case AV_PIX_FMT_YUVJ420P:
+    case AV_PIX_FMT_YUVJ411P:
+    case AV_PIX_FMT_YUVJ422P:
+    case AV_PIX_FMT_YUVJ444P:
+    case AV_PIX_FMT_YUVJ440P:
+        fmt->range = AVCOL_RANGE_JPEG;
+        break;
+    }
+
+    if (!desc->log2_chroma_w && !desc->log2_chroma_h)
+        fmt->loc = AVCHROMA_LOC_UNSPECIFIED;
+}
+
 /**
  * This function also sanitizes and strips the input data, removing irrelevant
  * fields for certain formats.
@@ -318,7 +351,12 @@ SwsFormat ff_fmt_from_frame(const AVFrame *frame, int field)
     enum AVPixelFormat hw_format = AV_PIX_FMT_NONE;
 
 #if CONFIG_UNSTABLE
-    if (frame->hw_frames_ctx) {
+    const AVPixFmtDescriptor *hw_desc = av_pix_fmt_desc_get(frame->format);
+    av_assert0(hw_desc);
+
+    if (hw_desc->flags & AV_PIX_FMT_FLAG_HWACCEL) {
+        av_assert0(frame->hw_frames_ctx);
+
         AVHWFramesContext *hwfc = (AVHWFramesContext *)frame->hw_frames_ctx->data;
         hw_format = frame->format;
         format = hwfc->sw_format;
@@ -346,42 +384,12 @@ SwsFormat ff_fmt_from_frame(const AVFrame *frame, int field)
     av_assert1(fmt.height > 0);
     av_assert1(fmt.format != AV_PIX_FMT_NONE);
     av_assert0(desc);
-    if (desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BAYER)) {
-        /* RGB-like family */
-        fmt.csp   = AVCOL_SPC_RGB;
-        fmt.range = AVCOL_RANGE_JPEG;
-    } else if (desc->flags & AV_PIX_FMT_FLAG_XYZ) {
-        fmt.csp   = AVCOL_SPC_UNSPECIFIED;
-        fmt.color = (SwsColor) {
-            .prim = AVCOL_PRI_BT709, /* swscale currently hard-codes this XYZ matrix */
-            .trc  = AVCOL_TRC_SMPTE428,
-        };
-    } else if (desc->nb_components < 3) {
-        /* Grayscale formats */
-        fmt.color.prim = AVCOL_PRI_UNSPECIFIED;
-        fmt.csp        = AVCOL_SPC_UNSPECIFIED;
-        if (desc->flags & AV_PIX_FMT_FLAG_FLOAT)
-            fmt.range = AVCOL_RANGE_UNSPECIFIED;
-        else
-            fmt.range = AVCOL_RANGE_JPEG; // FIXME: this restriction should be lifted
-    }
-
-    switch (frame->format) {
-    case AV_PIX_FMT_YUVJ420P:
-    case AV_PIX_FMT_YUVJ411P:
-    case AV_PIX_FMT_YUVJ422P:
-    case AV_PIX_FMT_YUVJ444P:
-    case AV_PIX_FMT_YUVJ440P:
-        fmt.range = AVCOL_RANGE_JPEG;
-        break;
-    }
-
-    if (!desc->log2_chroma_w && !desc->log2_chroma_h)
-        fmt.loc = AVCHROMA_LOC_UNSPECIFIED;
+    sanitize_fmt(&fmt, desc);
 
     if (frame->flags & AV_FRAME_FLAG_INTERLACED) {
         fmt.height = (fmt.height + (field == FIELD_TOP)) >> 1;
         fmt.interlaced = 1;
+        fmt.field = field;
     }
 
     /* Set luminance and gamut information */
@@ -474,6 +482,14 @@ skip_hdr10:
     return fmt;
 }
 
+void ff_fmt_from_pixfmt(enum AVPixelFormat pixfmt, SwsFormat *fmt)
+{
+    ff_fmt_clear(fmt);
+    fmt->format = pixfmt;
+    fmt->desc = av_pix_fmt_desc_get(pixfmt);
+    sanitize_fmt(fmt, fmt->desc);
+}
+
 static int infer_prim_ref(SwsColor *csp, const SwsColor *ref)
 {
     if (csp->prim != AVCOL_PRI_UNSPECIFIED)
@@ -540,16 +556,94 @@ bool ff_infer_colors(SwsColor *src, SwsColor *dst)
     return incomplete;
 }
 
-int sws_test_format(enum AVPixelFormat format, int output)
+static int infer_loc_ref(SwsFormat *fmt, const SwsFormat *ref)
+{
+    if (fmt->loc != AVCHROMA_LOC_UNSPECIFIED ||
+        ref->loc == AVCHROMA_LOC_UNSPECIFIED ||
+        (!fmt->desc->log2_chroma_w && !fmt->desc->log2_chroma_h))
+        return 0;
+
+    fmt->loc = ref->loc;
+    return 1;
+}
+
+bool ff_infer_chroma_loc(SwsFormat *src, SwsFormat *dst)
+{
+    int incomplete = 0;
+
+    incomplete |= infer_loc_ref(dst, src);
+    incomplete |= infer_loc_ref(src, dst);
+
+    return incomplete;
+}
+
+void ff_sws_chroma_pos(const SwsFormat *fmt, bool *incomplete,
+                       int *out_x_pos, int *out_y_pos)
+{
+    enum AVChromaLocation chroma_loc = fmt->loc;
+    const int sub_x = fmt->desc->log2_chroma_w;
+    const int sub_y = fmt->desc->log2_chroma_h;
+    int x_pos, y_pos;
+
+    /* Explicitly default to center siting for compatibility with swscale */
+    if (chroma_loc == AVCHROMA_LOC_UNSPECIFIED) {
+        chroma_loc = AVCHROMA_LOC_CENTER;
+        *incomplete |= sub_x || sub_y;
+    }
+
+    /* av_chroma_location_enum_to_pos() always gives us values in the range from
+     * 0 to 256, but we need to adjust this to the true value range of the
+     * subsampling grid, which may be larger for h/v_sub > 1 */
+    av_chroma_location_enum_to_pos(&x_pos, &y_pos, chroma_loc);
+    x_pos *= (1 << sub_x) - 1;
+    y_pos *= (1 << sub_y) - 1;
+
+    /* Fix vertical chroma position for interlaced frames */
+    if (sub_y && fmt->interlaced) {
+        /* When vertically subsampling, chroma samples are effectively only
+         * placed next to even rows. To access them from the odd field, we need
+         * to account for this shift by offsetting the distance of one luma row.
+         *
+         * For 4x vertical subsampling (v_sub == 2), they are only placed
+         * next to every *other* even row, so we need to shift by three luma
+         * rows to get to the chroma sample. */
+        if (fmt->field == FIELD_BOTTOM)
+            y_pos += (256 << sub_y) - 256;
+
+        /* Luma row distance is doubled for fields, so halve offsets */
+        y_pos >>= 1;
+    }
+
+    *out_x_pos = x_pos;
+    *out_y_pos = y_pos;
+}
+
+/* Variant of sws_test_format() for the ops-based code */
+static int test_format_ops(enum AVPixelFormat format, int output);
+static int test_format_legacy(enum AVPixelFormat format, int output)
 {
     return output ? sws_isSupportedOutput(format) : sws_isSupportedInput(format);
+}
+
+int ff_sws_test_pixfmt_backend(const SwsBackend backends,
+                               enum AVPixelFormat format, int output)
+{
+    /* The only non-ops backend is the legacy backend */
+    const SwsBackend backends_ops = SWS_BACKEND_ALL ^ SWS_BACKEND_LEGACY;
+    return ((backends & SWS_BACKEND_LEGACY) && test_format_legacy(format, output)) ||
+           ((backends & backends_ops)       && test_format_ops(format, output));
+}
+
+int sws_test_format(enum AVPixelFormat format, int output)
+{
+    return ff_sws_test_pixfmt_backend(SWS_BACKEND_STABLE, format, output);
 }
 
 int sws_test_hw_format(enum AVPixelFormat format)
 {
     switch (format) {
     case AV_PIX_FMT_NONE: return 1;
-#if CONFIG_VULKAN
+#if CONFIG_SWSCALE_VULKAN
     case AV_PIX_FMT_VULKAN: return 1;
 #endif
     default: return 0;
@@ -597,10 +691,10 @@ static int test_loc(enum AVChromaLocation loc)
     return (unsigned)loc < AVCHROMA_LOC_NB;
 }
 
-int ff_test_fmt(const SwsFormat *fmt, int output)
+int ff_test_fmt(const SwsBackend backends, const SwsFormat *fmt, int output)
 {
     return fmt->width > 0 && fmt->height > 0            &&
-           sws_test_format    (fmt->format,     output) &&
+           ff_sws_test_pixfmt_backend(backends, fmt->format, output) &&
            sws_test_colorspace(fmt->csp,        output) &&
            sws_test_primaries (fmt->color.prim, output) &&
            sws_test_transfer  (fmt->color.trc,  output) &&
@@ -613,7 +707,7 @@ int sws_test_frame(const AVFrame *frame, int output)
 {
     for (int field = 0; field < 2; field++) {
         const SwsFormat fmt = ff_fmt_from_frame(frame, field);
-        if (!ff_test_fmt(&fmt, output))
+        if (!ff_test_fmt(SWS_BACKEND_STABLE, &fmt, output))
             return 0;
         if (!fmt.interlaced)
             break;
@@ -627,6 +721,7 @@ int sws_is_noop(const AVFrame *dst, const AVFrame *src)
     for (int field = 0; field < 2; field++) {
         SwsFormat dst_fmt = ff_fmt_from_frame(dst, field);
         SwsFormat src_fmt = ff_fmt_from_frame(src, field);
+        ff_infer_chroma_loc(&src_fmt, &dst_fmt);
         if (!ff_fmt_equal(&dst_fmt, &src_fmt))
             return 0;
         if (!dst_fmt.interlaced)
@@ -645,15 +740,29 @@ void ff_sws_frame_from_avframe(SwsFrame *dst, const AVFrame *src)
     for (int i = 0; i < FF_ARRAY_ELEMS(dst->data); i++) {
         dst->data[i]     = src->data[i];
         dst->linesize[i] = src->linesize[i];
+        dst->padding[i]  = 0;
     }
 }
 
 #if CONFIG_UNSTABLE
 
-/* Returns the type suitable for a pixel after fully decoding/unpacking it */
-static SwsPixelType fmt_pixel_type(enum AVPixelFormat fmt)
+/**
+ * Returns the underlying descriptor for fake formats like PAL8 whose
+ * descriptors alone do not fully describe the pixel data.
+ */
+static inline const AVPixFmtDescriptor *fmt_desc_decoded(enum AVPixelFormat fmt)
 {
+    if (fmt == AV_PIX_FMT_PAL8)
+        return av_pix_fmt_desc_get(AV_PIX_FMT_RGB32);
+
     const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
+    av_assert0(!(desc->flags & AV_PIX_FMT_FLAG_PAL));
+    return desc;
+}
+
+/* Returns the type suitable for a pixel after fully decoding/unpacking it */
+static SwsPixelType fmt_pixel_type(const AVPixFmtDescriptor *desc)
+{
     const int bits = FFALIGN(desc->comp[0].depth, 8);
     if (desc->flags & AV_PIX_FMT_FLAG_FLOAT) {
         switch (bits) {
@@ -704,20 +813,20 @@ typedef struct FmtInfo {
     int            shift;
 } FmtInfo;
 
-#define BITSTREAM_FMT(SWIZ, FRAC, PACKED, ...) (FmtInfo) {      \
-    .rw = { .elems = 1, .frac = FRAC, .packed = PACKED },       \
+#define BITSTREAM_FMT(SWIZ, FRAC, MODE, ...) (FmtInfo) {        \
+    .rw = { .elems = 1, .frac = FRAC, .mode = MODE },           \
     .swizzle = SWIZ,                                            \
     __VA_ARGS__                                                 \
 }
 
 #define SUBPACKED_FMT(SWIZ, ...) (FmtInfo) {                    \
-    .rw = { .elems = 1, .packed = true },                       \
+    .rw = { .elems = 1, .mode = SWS_RW_PACKED },                \
     .swizzle = SWIZ,                                            \
     .pack.pattern = {__VA_ARGS__},                              \
 }
 
 #define PACKED_FMT(SWIZ, N, ...) (FmtInfo) {                    \
-    .rw = { .elems = N, .packed = (N) > 1 },                    \
+    .rw = { .elems = N, .mode = SWS_RW_PACKED },                \
     .swizzle = SWIZ,                                            \
     __VA_ARGS__                                                 \
 }
@@ -737,9 +846,9 @@ static FmtInfo fmt_info_irregular(enum AVPixelFormat fmt)
     /* Bitstream formats */
     case AV_PIX_FMT_MONOWHITE:
     case AV_PIX_FMT_MONOBLACK:
-        return BITSTREAM_FMT(RGBA, 3, false);
-    case AV_PIX_FMT_RGB4: return BITSTREAM_FMT(RGBA, 1, true, .pack = {{ 1, 2, 1 }});
-    case AV_PIX_FMT_BGR4: return BITSTREAM_FMT(BGRA, 1, true, .pack = {{ 1, 2, 1 }});
+        return BITSTREAM_FMT(RGBA, 3, SWS_RW_PLANAR);
+    case AV_PIX_FMT_RGB4: return BITSTREAM_FMT(RGBA, 1, SWS_RW_PACKED, .pack = {{ 1, 2, 1 }});
+    case AV_PIX_FMT_BGR4: return BITSTREAM_FMT(BGRA, 1, SWS_RW_PACKED, .pack = {{ 1, 2, 1 }});
 
     /* Sub-packed 8-bit aligned formats */
     case AV_PIX_FMT_RGB4_BYTE:  return SUBPACKED_FMT(RGBA, 1, 2, 1);
@@ -793,6 +902,18 @@ static FmtInfo fmt_info_irregular(enum AVPixelFormat fmt)
     case AV_PIX_FMT_XV48LE:
     case AV_PIX_FMT_XV48BE:
         return PACKED_FMT(UYVA, 4);
+
+    /* Miscellaneous irregular formats */
+    case AV_PIX_FMT_PAL8:
+        return (FmtInfo) {
+            .rw = { .elems = 4, .mode = SWS_RW_PALETTE },
+            /* PAL8 is explicitly defined as endian-dependent */
+        #if AV_HAVE_BIGENDIAN
+            .swizzle = ARGB,
+        #else
+            .swizzle = BGRA,
+        #endif
+        };
     }
 
     return (FmtInfo) {0};
@@ -814,7 +935,7 @@ static int cmp_comp(const void *a, const void *b) {
 }
 
 static int fmt_analyze_regular(const AVPixFmtDescriptor *desc, SwsReadWriteOp *rw_op,
-                               SwsSwizzleOp *swizzle, int *shift)
+                               SwsSwizzleOp *swizzle, SwsShiftOp *shift)
 {
     if (desc->nb_components == 2) {
         /* YA formats */
@@ -835,17 +956,22 @@ static int fmt_analyze_regular(const AVPixFmtDescriptor *desc, SwsReadWriteOp *r
         *swizzle = swiz;
     }
 
-    *shift = desc->comp[0].shift;
+    SwsReadWriteMode mode = SWS_RW_PLANAR;
+    if (desc->nb_components > 1 && !(desc->flags & AV_PIX_FMT_FLAG_PLANAR))
+        mode = SWS_RW_PACKED;
+
+    *shift = (SwsShiftOp) { desc->comp[0].shift };
     *rw_op = (SwsReadWriteOp) {
-        .elems  = desc->nb_components,
-        .packed = desc->nb_components > 1 && !(desc->flags & AV_PIX_FMT_FLAG_PLANAR),
+        .type  = fmt_pixel_type(desc),
+        .elems = desc->nb_components,
+        .mode  = mode,
     };
     return 0;
 }
 
 static int fmt_analyze(enum AVPixelFormat fmt, SwsReadWriteOp *rw_op,
-                       SwsPackOp *pack_op, SwsSwizzleOp *swizzle, int *shift,
-                       SwsPixelType *pixel_type, SwsPixelType *raw_type)
+                       SwsPackOp *pack_op, SwsSwizzleOp *swizzle,
+                       SwsShiftOp *shift, SwsPixelType *pixel_type)
 {
     const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
     if (!desc)
@@ -855,12 +981,16 @@ static int fmt_analyze(enum AVPixelFormat fmt, SwsReadWriteOp *rw_op,
     if (desc->log2_chroma_w || desc->log2_chroma_h)
         return AVERROR(ENOTSUP);
 
+    /* XYZ decoding requires TRC support, which is not implemented yet */
+    if (desc->flags & AV_PIX_FMT_FLAG_XYZ)
+        return AVERROR(ENOTSUP);
+
     /* No support for semi-planar formats at the moment */
     if (desc->flags & AV_PIX_FMT_FLAG_PLANAR &&
         av_pix_fmt_count_planes(fmt) < desc->nb_components)
         return AVERROR(ENOTSUP);
 
-    *pixel_type = *raw_type = fmt_pixel_type(fmt);
+    *pixel_type = fmt_pixel_type(desc);
     if (!*pixel_type)
         return AVERROR(ENOTSUP);
 
@@ -876,30 +1006,48 @@ static int fmt_analyze(enum AVPixelFormat fmt, SwsReadWriteOp *rw_op,
     *rw_op   = info.rw;
     *pack_op = info.pack;
     *swizzle = info.swizzle;
-    *shift   = info.shift;
+    *shift   = (SwsShiftOp) { info.shift };
 
     if (info.pack.pattern[0]) {
         const int sum = info.pack.pattern[0] + info.pack.pattern[1] +
                         info.pack.pattern[2] + info.pack.pattern[3];
         if (sum > 16)
-            *raw_type = SWS_PIXEL_U32;
+            rw_op->type = SWS_PIXEL_U32;
         else if (sum > 8)
-            *raw_type = SWS_PIXEL_U16;
+            rw_op->type = SWS_PIXEL_U16;
         else
-            *raw_type = SWS_PIXEL_U8;
+            rw_op->type = SWS_PIXEL_U8;
+    } else {
+        rw_op->type = *pixel_type;
     }
 
     return 0;
 }
 
-static SwsSwizzleOp swizzle_inv(SwsSwizzleOp swiz) {
+static int test_format_ops(enum AVPixelFormat format, int output)
+{
+    SwsReadWriteOp rw;
+    SwsSwizzleOp swizzle;
+    SwsPackOp pack;
+    SwsShiftOp shift;
+    SwsPixelType pixel_type;
+    int ret = fmt_analyze(format, &rw, &pack, &swizzle, &shift, &pixel_type);
+    if (ret < 0)
+        return 0;
+    if (rw.mode == SWS_RW_PALETTE && output)
+        return 0; /* palettes are currently only supported as input */
+    return 1;
+}
+
+static void swizzle_inv(SwsSwizzleOp *swiz)
+{
     /* Input[x] =: Output[swizzle.x] */
-    unsigned out[4];
-    out[swiz.x] = 0;
-    out[swiz.y] = 1;
-    out[swiz.z] = 2;
-    out[swiz.w] = 3;
-    return (SwsSwizzleOp) {{ .x = out[0], out[1], out[2], out[3] }};
+    unsigned tmp[4];
+    tmp[swiz->x] = 0;
+    tmp[swiz->y] = 1;
+    tmp[swiz->z] = 2;
+    tmp[swiz->w] = 3;
+    *swiz = (SwsSwizzleOp) {{ .x = tmp[0], tmp[1], tmp[2], tmp[3] }};
 }
 
 /**
@@ -910,17 +1058,28 @@ static SwsSwizzleOp swizzle_inv(SwsSwizzleOp swiz) {
  * it will end up getting pushed towards the output or optimized away entirely
  * by the optimization pass.
  */
-static SwsConst fmt_clear(enum AVPixelFormat fmt)
+static SwsClearOp fmt_clear(const SwsFormat *fmt)
 {
-    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
+    const AVPixFmtDescriptor *desc = fmt_desc_decoded(fmt->format);
     const bool has_chroma = desc->nb_components >= 3;
     const bool has_alpha  = desc->flags & AV_PIX_FMT_FLAG_ALPHA;
+    const SwsPixelType type = fmt_pixel_type(desc);
 
-    SwsConst c = {0};
-    if (!has_chroma)
-        c.q4[1] = c.q4[2] = Q0;
-    if (!has_alpha)
-        c.q4[3] = Q0;
+    SwsClearOp c = {
+        .mask = SWS_COMP_NONE,
+    };
+
+    if (!has_chroma) {
+        c.mask |= SWS_COMP(1) | SWS_COMP(2);
+        c.value[1] = c.value[2] = Q(0);
+        c.type[1] = c.type[2] = type;
+    }
+
+    if (!has_alpha) {
+        c.mask |= SWS_COMP(3);
+        c.value[3] = Q(0);
+        c.type[3] = type;
+    }
 
     return c;
 }
@@ -931,27 +1090,32 @@ static SwsConst fmt_clear(enum AVPixelFormat fmt)
 #  define NATIVE_ENDIAN_FLAG 0
 #endif
 
-int ff_sws_decode_pixfmt(SwsOpList *ops, enum AVPixelFormat fmt)
+static inline AVRational64 intmax_q64(int bits)
 {
-    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
-    SwsPixelType pixel_type, raw_type;
+    av_assert1(bits >= 0 && bits < 64);
+    return Q(UINT64_MAX >> (64 - bits));
+}
+
+/* Decode raw pixel values (read, swap, unpack, swizzle, shift, clear) */
+static int decode_pixfmt(SwsOpList *ops, const SwsFormat *fmt)
+{
+    const AVPixFmtDescriptor *desc = fmt_desc_decoded(fmt->format);
+    SwsPixelType pixel_type;
     SwsReadWriteOp rw_op;
     SwsSwizzleOp swizzle;
     SwsPackOp unpack;
-    SwsComps *comps = &ops->comps_src;
-    int shift;
+    SwsOpPad *inputs = ops->inputs;
+    SwsShiftOp shift;
 
-    RET(fmt_analyze(fmt, &rw_op, &unpack, &swizzle, &shift,
-                    &pixel_type, &raw_type));
-
-    swizzle = swizzle_inv(swizzle);
+    RET(fmt_analyze(fmt->format, &rw_op, &unpack, &swizzle, &shift, &pixel_type));
+    swizzle_inv(&swizzle);
 
     /* Set baseline pixel content flags */
-    const int integer = ff_sws_pixel_type_is_int(raw_type);
-    const int swapped = ff_sws_pixel_type_size(raw_type) > 1 &&
+    const int integer = ff_sws_pixel_type_is_int(rw_op.type);
+    const int swapped = ff_sws_pixel_type_size(rw_op.type) > 1 &&
                         (desc->flags & AV_PIX_FMT_FLAG_BE) != NATIVE_ENDIAN_FLAG;
     for (int i = 0; i < rw_op.elems; i++) {
-        comps->flags[i] = (integer ? SWS_COMP_EXACT   : 0) |
+        inputs[i].flags = (integer ? SWS_COMP_EXACT   : 0) |
                           (swapped ? SWS_COMP_SWAPPED : 0);
     }
 
@@ -961,82 +1125,75 @@ int ff_sws_decode_pixfmt(SwsOpList *ops, enum AVPixelFormat fmt)
          * canonical order {Y, U, V, A} */
         const int is_ya = desc->nb_components == 2;
         for (int c = 0; c < desc->nb_components; c++) {
-            const int bits   = desc->comp[c].depth + shift;
-            const int idx    = swizzle.in[is_ya ? 3 * c : c];
-            comps->min[idx]  = Q0;
-            if (bits < 32) /* FIXME: AVRational is limited to INT_MAX */
-                comps->max[idx] = Q((1ULL << bits) - 1);
+            const int bits  = desc->comp[c].depth + shift.amount;
+            const int idx   = swizzle.in[is_ya ? 3 * c : c];
+            inputs[idx].min = Q(0);
+            inputs[idx].max = intmax_q64(bits);
         }
     }
 
     /* TODO: handle subsampled or semipacked input formats */
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
         .op    = SWS_OP_READ,
-        .type  = raw_type,
         .rw    = rw_op,
     }));
 
     if (swapped) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_SWAP_BYTES,
-            .type = raw_type,
+            .op = SWS_OP_SWAP_BYTES,
         }));
     }
 
     if (unpack.pattern[0]) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
             .op   = SWS_OP_UNPACK,
-            .type = raw_type,
             .pack = unpack,
         }));
 
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
             .op   = SWS_OP_CONVERT,
-            .type = raw_type,
             .convert.to = pixel_type,
         }));
     }
 
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
         .op      = SWS_OP_SWIZZLE,
-        .type    = pixel_type,
         .swizzle = swizzle,
     }));
 
-    if (shift) {
+    if (shift.amount) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_RSHIFT,
-            .type = pixel_type,
-            .c.u  = shift,
+            .op    = SWS_OP_RSHIFT,
+            .shift = shift,
         }));
     }
 
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
-        .op   = SWS_OP_CLEAR,
-        .type = pixel_type,
-        .c    = fmt_clear(fmt),
+        .op    = SWS_OP_CLEAR,
+        .clear = fmt_clear(fmt),
     }));
 
     return 0;
 }
 
-int ff_sws_encode_pixfmt(SwsOpList *ops, enum AVPixelFormat fmt)
+/* Encode raw pixel values (shift, swizzle, pack, swap, write) */
+static int encode_pixfmt(SwsOpList *ops, const SwsFormat *fmt)
 {
-    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
-    SwsPixelType pixel_type, raw_type;
+    const AVPixFmtDescriptor *desc = fmt_desc_decoded(fmt->format);
+    SwsPixelType pixel_type;
     SwsReadWriteOp rw_op;
     SwsSwizzleOp swizzle;
     SwsPackOp pack;
-    int shift;
+    SwsShiftOp shift;
 
-    RET(fmt_analyze(fmt, &rw_op, &pack, &swizzle, &shift,
-                    &pixel_type, &raw_type));
+    RET(fmt_analyze(fmt->format, &rw_op, &pack, &swizzle, &shift, &pixel_type));
+    if (rw_op.mode == SWS_RW_PALETTE)
+        return AVERROR(ENOTSUP);
 
-    if (shift) {
+    if (shift.amount) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_LSHIFT,
-            .type = pixel_type,
-            .c.u  = shift,
+            .op    = SWS_OP_LSHIFT,
+            .shift = shift,
         }));
     }
 
@@ -1045,83 +1202,88 @@ int ff_sws_encode_pixfmt(SwsOpList *ops, enum AVPixelFormat fmt)
         av_assert1(!(desc->flags & AV_PIX_FMT_FLAG_ALPHA));
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
             .op   = SWS_OP_CLEAR,
-            .type = pixel_type,
-            .c.q4[3] = Q0,
+            .clear.type[3] = pixel_type,
+            .clear.mask = SWS_COMP(3),
+            .clear.value[3] = Q(0),
         }));
     }
 
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
         .op      = SWS_OP_SWIZZLE,
-        .type    = pixel_type,
         .swizzle = swizzle,
     }));
 
     if (pack.pattern[0]) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
             .op   = SWS_OP_CONVERT,
-            .type = pixel_type,
-            .convert.to = raw_type,
+            .convert.to = rw_op.type,
         }));
 
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
             .op   = SWS_OP_PACK,
-            .type = raw_type,
             .pack = pack,
         }));
     }
 
-    if (ff_sws_pixel_type_size(raw_type) > 1 &&
+    if (ff_sws_pixel_type_size(rw_op.type) > 1 &&
         (desc->flags & AV_PIX_FMT_FLAG_BE) != NATIVE_ENDIAN_FLAG) {
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_SWAP_BYTES,
-            .type = raw_type,
+            .op = SWS_OP_SWAP_BYTES,
         }));
     }
 
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
         .op   = SWS_OP_WRITE,
-        .type = raw_type,
         .rw   = rw_op,
     }));
 
     return 0;
 }
 
-static inline AVRational av_neg_q(AVRational x)
+static inline AVRational64 av_neg_q64(AVRational64 x)
 {
-    return (AVRational) { -x.num, x.den };
+    return (AVRational64) { -x.num, x.den };
 }
 
-static SwsLinearOp fmt_encode_range(const SwsFormat *fmt, bool *incomplete)
+#define LINEAR_OP_DATA(TYPE, ...) ((SwsLinearOp) {  \
+    .type = { TYPE, TYPE, TYPE, TYPE },             \
+    .m    = { __VA_ARGS__ },                        \
+})
+
+static SwsLinearOp fmt_encode_range(const SwsFormat *fmt, SwsPixelType type,
+                                    bool *incomplete)
 {
-    SwsLinearOp c = { .m = {
-        { Q1, Q0, Q0, Q0, Q0 },
-        { Q0, Q1, Q0, Q0, Q0 },
-        { Q0, Q0, Q1, Q0, Q0 },
-        { Q0, Q0, Q0, Q1, Q0 },
-    }};
+    const AVRational64 q0 = Q(0);
+    const AVRational64 q1 = Q(1);
 
-    const int depth0 = fmt->desc->comp[0].depth;
-    const int depth1 = fmt->desc->comp[1].depth;
-    const int depth2 = fmt->desc->comp[2].depth;
-    const int depth3 = fmt->desc->comp[3].depth;
+    SwsLinearOp c = LINEAR_OP_DATA(type,
+        { q1, q0, q0, q0, q0 },
+        { q0, q1, q0, q0, q0 },
+        { q0, q0, q1, q0, q0 },
+        { q0, q0, q0, q1, q0 },
+    );
 
-    if (fmt->desc->flags & AV_PIX_FMT_FLAG_FLOAT)
+    const AVPixFmtDescriptor *desc = fmt_desc_decoded(fmt->format);
+    const int depth0 = desc->comp[0].depth;
+    const int depth1 = desc->comp[1].depth;
+    const int depth2 = desc->comp[2].depth;
+    const int depth3 = desc->comp[3].depth;
+
+    if (desc->flags & AV_PIX_FMT_FLAG_FLOAT)
         return c; /* floats are directly output as-is */
 
-    av_assert0(depth0 < 32 && depth1 < 32 && depth2 < 32 && depth3 < 32);
-    if (fmt->csp == AVCOL_SPC_RGB || (fmt->desc->flags & AV_PIX_FMT_FLAG_XYZ)) {
-        c.m[0][0] = Q((1 << depth0) - 1);
-        c.m[1][1] = Q((1 << depth1) - 1);
-        c.m[2][2] = Q((1 << depth2) - 1);
+    if (fmt->csp == AVCOL_SPC_RGB || (desc->flags & AV_PIX_FMT_FLAG_XYZ)) {
+        c.m[0][0] = intmax_q64(depth0);
+        c.m[1][1] = intmax_q64(depth1);
+        c.m[2][2] = intmax_q64(depth2);
     } else if (fmt->range == AVCOL_RANGE_JPEG) {
         /* Full range YUV */
-        c.m[0][0] = Q((1 << depth0) - 1);
-        if (fmt->desc->nb_components >= 3) {
+        c.m[0][0] = intmax_q64(depth0);
+        if (desc->nb_components >= 3) {
             /* This follows the ITU-R convention, which is slightly different
              * from the JFIF convention. */
-            c.m[1][1] = Q((1 << depth1) - 1);
-            c.m[2][2] = Q((1 << depth2) - 1);
+            c.m[1][1] = intmax_q64(depth1);
+            c.m[2][2] = intmax_q64(depth2);
             c.m[1][4] = Q(1 << (depth1 - 1));
             c.m[2][4] = Q(1 << (depth2 - 1));
         }
@@ -1131,7 +1293,7 @@ static SwsLinearOp fmt_encode_range(const SwsFormat *fmt, bool *incomplete)
             *incomplete = true;
         c.m[0][0] = Q(219 << (depth0 - 8));
         c.m[0][4] = Q( 16 << (depth0 - 8));
-        if (fmt->desc->nb_components >= 3) {
+        if (desc->nb_components >= 3) {
             c.m[1][1] = Q(224 << (depth1 - 8));
             c.m[2][2] = Q(224 << (depth2 - 8));
             c.m[1][4] = Q(128 << (depth1 - 8));
@@ -1139,61 +1301,59 @@ static SwsLinearOp fmt_encode_range(const SwsFormat *fmt, bool *incomplete)
         }
     }
 
-    if (fmt->desc->flags & AV_PIX_FMT_FLAG_ALPHA) {
-        const bool is_ya = fmt->desc->nb_components == 2;
-        c.m[3][3] = Q((1 << (is_ya ? depth1 : depth3)) - 1);
+    if (desc->flags & AV_PIX_FMT_FLAG_ALPHA) {
+        const bool is_ya = desc->nb_components == 2;
+        c.m[3][3] = intmax_q64(is_ya ? depth1 : depth3);
     }
 
     if (fmt->format == AV_PIX_FMT_MONOWHITE) {
         /* This format is inverted, 0 = white, 1 = black */
-        c.m[0][4] = av_add_q(c.m[0][4], c.m[0][0]);
-        c.m[0][0] = av_neg_q(c.m[0][0]);
+        c.m[0][4] = ff_add_q64(c.m[0][4], c.m[0][0]);
+        c.m[0][0] = av_neg_q64(c.m[0][0]);
     }
 
-    c.mask = ff_sws_linear_mask(c);
     return c;
 }
 
-static SwsLinearOp fmt_decode_range(const SwsFormat *fmt, bool *incomplete)
+static SwsLinearOp fmt_decode_range(const SwsFormat *fmt, SwsPixelType type, bool *incomplete)
 {
-    SwsLinearOp c = fmt_encode_range(fmt, incomplete);
+    SwsLinearOp c = fmt_encode_range(fmt, type, incomplete);
 
     /* Invert main diagonal + offset: x = s * y + k  ==>  y = (x - k) / s */
     for (int i = 0; i < 4; i++) {
         av_assert1(c.m[i][i].num);
-        c.m[i][i] = av_inv_q(c.m[i][i]);
-        c.m[i][4] = av_mul_q(c.m[i][4], av_neg_q(c.m[i][i]));
+        c.m[i][i] = ff_inv_q64(c.m[i][i]);
+        c.m[i][4] = ff_mul_q64(c.m[i][4], av_neg_q64(c.m[i][i]));
     }
 
     /* Explicitly initialize alpha for sanity */
     if (!(fmt->desc->flags & AV_PIX_FMT_FLAG_ALPHA))
-        c.m[3][4] = Q1;
+        c.m[3][4] = Q(1);
 
-    c.mask = ff_sws_linear_mask(c);
     return c;
 }
 
-static AVRational *generate_bayer_matrix(const int size_log2)
+static AVRational64 *generate_bayer_matrix(const int size_log2)
 {
     const int size = 1 << size_log2;
     const int num_entries = size * size;
-    AVRational *m = av_refstruct_allocz(sizeof(*m) * num_entries);
+    AVRational64 *m = av_refstruct_allocz(sizeof(*m) * num_entries);
     av_assert1(size_log2 < 16);
     if (!m)
         return NULL;
 
     /* Start with a 1x1 matrix */
-    m[0] = Q0;
+    m[0] = Q(0);
 
     /* Generate three copies of the current, appropriately scaled and offset */
     for (int sz = 1; sz < size; sz <<= 1) {
         const int den = 4 * sz * sz;
         for (int y = 0; y < sz; y++) {
             for (int x = 0; x < sz; x++) {
-                const AVRational cur = m[y * size + x];
-                m[(y + sz) * size + x + sz] = av_add_q(cur, av_make_q(1, den));
-                m[(y     ) * size + x + sz] = av_add_q(cur, av_make_q(2, den));
-                m[(y + sz) * size + x     ] = av_add_q(cur, av_make_q(3, den));
+                const AVRational64 cur = m[y * size + x];
+                m[(y + sz) * size + x + sz] = ff_add_q64(cur, ff_make_q64(1, den));
+                m[(y     ) * size + x + sz] = ff_add_q64(cur, ff_make_q64(2, den));
+                m[(y + sz) * size + x     ] = ff_add_q64(cur, ff_make_q64(3, den));
             }
         }
     }
@@ -1209,7 +1369,7 @@ static AVRational *generate_bayer_matrix(const int size_log2)
      * To make the average value equal to 1/2 = N/(2N), add a bias of 1/(2N).
      */
     for (int i = 0; i < num_entries; i++)
-        m[i] = av_add_q(m[i], av_make_q(1, 2 * num_entries));
+        m[i] = ff_add_q64(m[i], ff_make_q64(1, 2 * num_entries));
 
     return m;
 }
@@ -1231,7 +1391,6 @@ static bool trc_is_hdr(enum AVColorTransferCharacteristic trc)
 }
 
 static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
-                      const SwsPixelType type,
                       const SwsFormat *src, const SwsFormat *dst)
 {
     SwsDither mode = ctx->dither;
@@ -1248,14 +1407,15 @@ static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
     case SWS_DITHER_NONE:
         if (ctx->flags & SWS_ACCURATE_RND) {
             /* Add constant 0.5 for correct rounding */
-            AVRational *bias = av_refstruct_allocz(sizeof(*bias));
+            AVRational64 *bias = av_refstruct_allocz(sizeof(*bias));
             if (!bias)
                 return AVERROR(ENOMEM);
-            *bias = (AVRational) {1, 2};
+            *bias = (AVRational64) {1, 2};
             return ff_sws_op_list_append(ops, &(SwsOp) {
                 .op   = SWS_OP_DITHER,
-                .type = type,
                 .dither.matrix = bias,
+                .dither.min = *bias,
+                .dither.max = *bias,
             });
         } else {
             return 0; /* No-op */
@@ -1271,6 +1431,15 @@ static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
         if (!dither.matrix)
             return AVERROR(ENOMEM);
 
+        const int size = 1 << dither.size_log2;
+        dither.min = dither.max = dither.matrix[0];
+        for (int i = 1; i < size * size; i++) {
+            if (ff_cmp_q64(dither.min, dither.matrix[i]) > 0)
+                dither.min = dither.matrix[i];
+            if (ff_cmp_q64(dither.matrix[i], dither.max) > 0)
+                dither.max = dither.matrix[i];
+        }
+
         /* Brute-forced offsets; minimizes quantization error across a 16x16
          * bayer dither pattern for standard RGBA and YUVA pixel formats */
         const int offsets_16x16[4] = {0, 3, 2, 5};
@@ -1279,7 +1448,8 @@ static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
             dither.y_offset[i] = offsets_16x16[i];
         }
 
-        if (src->desc->nb_components < 3 && bpc >= 8) {
+        const AVPixFmtDescriptor *src_desc = fmt_desc_decoded(src->format);
+        if (src_desc->nb_components < 3 && bpc >= 8) {
             /**
              * For high-bit-depth sources without chroma, use same matrix
              * offset for all color channels. This prevents introducing color
@@ -1296,7 +1466,6 @@ static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
 
         return ff_sws_op_list_append(ops, &(SwsOp) {
             .op     = SWS_OP_DITHER,
-            .type   = type,
             .dither = dither,
         });
     case SWS_DITHER_ED:
@@ -1312,42 +1481,48 @@ static int fmt_dither(SwsContext *ctx, SwsOpList *ops,
     return AVERROR(EINVAL);
 }
 
+#define Q64(x) ff_make_q64((x).num, (x).den)
+
 static inline SwsLinearOp
-linear_mat3(const AVRational m00, const AVRational m01, const AVRational m02,
+linear_mat3(const SwsPixelType type,
+            const AVRational m00, const AVRational m01, const AVRational m02,
             const AVRational m10, const AVRational m11, const AVRational m12,
             const AVRational m20, const AVRational m21, const AVRational m22)
 {
-    SwsLinearOp c = {{
-        { m00, m01, m02, Q0, Q0 },
-        { m10, m11, m12, Q0, Q0 },
-        { m20, m21, m22, Q0, Q0 },
-        {  Q0,  Q0,  Q0, Q1, Q0 },
-    }};
-
-    c.mask = ff_sws_linear_mask(c);
-    return c;
+    return LINEAR_OP_DATA(type,
+        { Q64(m00), Q64(m01), Q64(m02), Q(0), Q(0) },
+        { Q64(m10), Q64(m11), Q64(m12), Q(0), Q(0) },
+        { Q64(m20), Q64(m21), Q64(m22), Q(0), Q(0) },
+        {     Q(0),     Q(0),     Q(0), Q(1), Q(0) },
+    );
 }
 
-int ff_sws_decode_colors(SwsContext *ctx, SwsPixelType type,
-                         SwsOpList *ops, const SwsFormat *fmt, bool *incomplete)
+/* Transform decoded pixel values to normalized RGB */
+static int decode_colors(SwsContext *ctx, SwsPixelType type, SwsOpList *ops,
+                         const SwsFormat *fmt, bool *incomplete)
 {
     const AVLumaCoefficients *c = av_csp_luma_coeffs_from_avcsp(fmt->csp);
-    const SwsPixelType pixel_type = fmt_pixel_type(fmt->format);
+    const SwsPixelType pixel_type = fmt_pixel_type(fmt->desc);
     if (!pixel_type)
          return AVERROR(ENOTSUP);
 
+    const AVRational q0 = av_make_q(0, 1);
+    const AVRational q1 = av_make_q(1, 1);
+    const AVRational q2 = av_make_q(2, 1);
+
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
         .op         = SWS_OP_CONVERT,
-        .type       = pixel_type,
         .convert.to = type,
     }));
 
     /* Decode pixel format into standardized range */
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
-        .type = type,
         .op   = SWS_OP_LINEAR,
-        .lin  = fmt_decode_range(fmt, incomplete),
+        .lin  = fmt_decode_range(fmt, type, incomplete),
     }));
+
+    if (fmt->desc->flags & AV_PIX_FMT_FLAG_XYZ)
+        return 0; /* XYZ formats are treated as colorspaceless */
 
     /* Final step, decode colorspace */
     switch (fmt->csp) {
@@ -1356,39 +1531,37 @@ int ff_sws_decode_colors(SwsContext *ctx, SwsPixelType type,
     case AVCOL_SPC_UNSPECIFIED:
         c = av_csp_luma_coeffs_from_avcsp(AVCOL_SPC_BT470BG);
         *incomplete = true;
-        /* fall through */
+        av_fallthrough;
     case AVCOL_SPC_FCC:
     case AVCOL_SPC_BT470BG:
     case AVCOL_SPC_SMPTE170M:
     case AVCOL_SPC_BT709:
     case AVCOL_SPC_SMPTE240M:
     case AVCOL_SPC_BT2020_NCL: {
-        AVRational crg = av_sub_q(Q0, av_div_q(c->cr, c->cg));
-        AVRational cbg = av_sub_q(Q0, av_div_q(c->cb, c->cg));
-        AVRational m02 = av_mul_q(Q(2), av_sub_q(Q1, c->cr));
-        AVRational m21 = av_mul_q(Q(2), av_sub_q(Q1, c->cb));
+        AVRational crg = av_sub_q(q0, av_div_q(c->cr, c->cg));
+        AVRational cbg = av_sub_q(q0, av_div_q(c->cb, c->cg));
+        AVRational m02 = av_mul_q(q2, av_sub_q(q1, c->cr));
+        AVRational m21 = av_mul_q(q2, av_sub_q(q1, c->cb));
         AVRational m11 = av_mul_q(cbg, m21);
         AVRational m12 = av_mul_q(crg, m02);
 
         return ff_sws_op_list_append(ops, &(SwsOp) {
-            .type = type,
             .op   = SWS_OP_LINEAR,
-            .lin  = linear_mat3(
-                Q1,  Q0, m02,
-                Q1, m11, m12,
-                Q1, m21,  Q0
+            .lin  = linear_mat3(type,
+                q1,  q0, m02,
+                q1, m11, m12,
+                q1, m21,  q0
             ),
         });
     }
 
     case AVCOL_SPC_YCGCO:
         return ff_sws_op_list_append(ops, &(SwsOp) {
-            .type = type,
             .op   = SWS_OP_LINEAR,
-            .lin  = linear_mat3(
-                Q1, Q(-1), Q( 1),
-                Q1, Q( 1), Q( 0),
-                Q1, Q(-1), Q(-1)
+            .lin  = linear_mat3(type,
+                q1, av_make_q(-1, 1), av_make_q( 1, 1),
+                q1, av_make_q( 1, 1), av_make_q( 0, 1),
+                q1, av_make_q(-1, 1), av_make_q(-1, 1)
             ),
         });
 
@@ -1413,30 +1586,32 @@ int ff_sws_decode_colors(SwsContext *ctx, SwsPixelType type,
     return AVERROR(EINVAL);
 }
 
-int ff_sws_encode_colors(SwsContext *ctx, SwsPixelType type,
-                         SwsOpList *ops, const SwsFormat *src,
-                         const SwsFormat *dst, bool *incomplete)
+/* Transform decoded pixel values from normalized RGB */
+static int encode_colors(SwsContext *ctx, SwsPixelType type, SwsOpList *ops,
+                         const SwsFormat *src, const SwsFormat *dst,
+                         bool *incomplete)
 {
     const AVLumaCoefficients *c = av_csp_luma_coeffs_from_avcsp(dst->csp);
-    const SwsPixelType pixel_type = fmt_pixel_type(dst->format);
+    const SwsPixelType pixel_type = fmt_pixel_type(dst->desc);
     if (!pixel_type)
          return AVERROR(ENOTSUP);
 
-    switch (dst->csp) {
+    /* See ff_sws_decode_colors(): XYZ formats have no colorspace matrix */
+    switch (dst->desc->flags & AV_PIX_FMT_FLAG_XYZ ? AVCOL_SPC_RGB : dst->csp) {
     case AVCOL_SPC_RGB:
         break;
     case AVCOL_SPC_UNSPECIFIED:
         c = av_csp_luma_coeffs_from_avcsp(AVCOL_SPC_BT470BG);
         *incomplete = true;
-        /* fall through */
+        av_fallthrough;
     case AVCOL_SPC_FCC:
     case AVCOL_SPC_BT470BG:
     case AVCOL_SPC_SMPTE170M:
     case AVCOL_SPC_BT709:
     case AVCOL_SPC_SMPTE240M:
     case AVCOL_SPC_BT2020_NCL: {
-        AVRational cb1 = av_sub_q(c->cb, Q1);
-        AVRational cr1 = av_sub_q(c->cr, Q1);
+        AVRational cb1 = av_sub_q(c->cb, av_make_q(1, 1));
+        AVRational cr1 = av_sub_q(c->cr, av_make_q(1, 1));
         AVRational m20 = av_make_q(1,2);
         AVRational m10 = av_mul_q(m20, av_div_q(c->cr, cb1));
         AVRational m11 = av_mul_q(m20, av_div_q(c->cg, cb1));
@@ -1444,9 +1619,8 @@ int ff_sws_encode_colors(SwsContext *ctx, SwsPixelType type,
         AVRational m22 = av_mul_q(m20, av_div_q(c->cb, cr1));
 
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .type = type,
             .op   = SWS_OP_LINEAR,
-            .lin  = linear_mat3(
+            .lin  = linear_mat3(type,
                 c->cr, c->cg, c->cb,
                 m10,     m11,   m20,
                 m20,     m21,   m22
@@ -1457,9 +1631,8 @@ int ff_sws_encode_colors(SwsContext *ctx, SwsPixelType type,
 
     case AVCOL_SPC_YCGCO:
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .type = type,
             .op   = SWS_OP_LINEAR,
-            .lin  = linear_mat3(
+            .lin  = linear_mat3(type,
                 av_make_q( 1, 4), av_make_q(1, 2), av_make_q( 1, 4),
                 av_make_q( 1, 2), av_make_q(0, 1), av_make_q(-1, 2),
                 av_make_q(-1, 4), av_make_q(1, 2), av_make_q(-1, 4)
@@ -1483,40 +1656,217 @@ int ff_sws_encode_colors(SwsContext *ctx, SwsPixelType type,
     }
 
     RET(ff_sws_op_list_append(ops, &(SwsOp) {
-        .type = type,
         .op   = SWS_OP_LINEAR,
-        .lin  = fmt_encode_range(dst, incomplete),
+        .lin  = fmt_encode_range(dst, type, incomplete),
     }));
 
     if (!(dst->desc->flags & AV_PIX_FMT_FLAG_FLOAT)) {
-        SwsConst range = {0};
+        SwsClampOp range = {0};
 
         const bool is_ya = dst->desc->nb_components == 2;
         for (int i = 0; i < dst->desc->nb_components; i++) {
             /* Clamp to legal pixel range */
             const int idx = i * (is_ya ? 3 : 1);
-            range.q4[idx] = Q((1 << dst->desc->comp[i].depth) - 1);
+            range.limit[idx] = intmax_q64(dst->desc->comp[i].depth);
         }
 
-        RET(fmt_dither(ctx, ops, type, src, dst));
+        RET(fmt_dither(ctx, ops, src, dst));
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_MAX,
-            .type = type,
-            .c.q4 = { Q0, Q0, Q0, Q0 },
+            .op    = SWS_OP_MAX,
+            .clamp = {{ Q(0), Q(0), Q(0), Q(0) }},
         }));
 
         RET(ff_sws_op_list_append(ops, &(SwsOp) {
-            .op   = SWS_OP_MIN,
-            .type = type,
-            .c    = range,
+            .op    = SWS_OP_MIN,
+            .clamp = range,
         }));
     }
 
     return ff_sws_op_list_append(ops, &(SwsOp) {
-        .type       = type,
         .op         = SWS_OP_CONVERT,
         .convert.to = pixel_type,
     });
 }
 
-#endif /* CONFIG_UNSTABLE */
+static SwsScaler get_scaler_fallback(SwsContext *ctx)
+{
+    if (ctx->scaler != SWS_SCALE_AUTO)
+        return ctx->scaler;
+
+    /* Backwards compatibility with legacy flags API */
+    if (ctx->flags & SWS_BILINEAR) {
+        return SWS_SCALE_BILINEAR;
+    } else if (ctx->flags & (SWS_BICUBIC | SWS_BICUBLIN)) {
+        return SWS_SCALE_BICUBIC;
+    } else if (ctx->flags & SWS_POINT) {
+        return SWS_SCALE_POINT;
+    } else if (ctx->flags & SWS_AREA) {
+        return SWS_SCALE_AREA;
+    } else if (ctx->flags & SWS_GAUSS) {
+        return SWS_SCALE_GAUSSIAN;
+    } else if (ctx->flags & SWS_SINC) {
+        return SWS_SCALE_SINC;
+    } else if (ctx->flags & SWS_LANCZOS) {
+        return SWS_SCALE_LANCZOS;
+    } else if (ctx->flags & SWS_SPLINE) {
+        return SWS_SCALE_SPLINE;
+    } else {
+        return SWS_SCALE_AUTO;
+    }
+}
+
+static int add_filter(SwsContext *ctx, SwsPixelType type, SwsOpList *ops,
+                      SwsOpType filter, int src_size, int dst_size)
+{
+    if (src_size == dst_size)
+        return 0; /* no-op */
+
+    SwsFilterParams params = {
+        .scaler   = get_scaler_fallback(ctx),
+        .src_size = src_size,
+        .dst_size = dst_size,
+    };
+
+    for (int i = 0; i < SWS_NUM_SCALER_PARAMS; i++)
+        params.scaler_params[i] = ctx->scaler_params[i];
+
+    SwsFilterWeights *kernel;
+    int ret = ff_sws_filter_generate(ctx, &params, &kernel);
+    if (ret == AVERROR(ENOTSUP)) {
+        /* Filter size exceeds limit; cascade with geometric mean size */
+        int mean = sqrt((int64_t) src_size * dst_size);
+        if (mean == src_size || mean == dst_size)
+            return AVERROR_BUG; /* sanity, prevent infinite loop */
+        ret = add_filter(ctx, type, ops, filter, src_size, mean);
+        if (ret < 0)
+            return ret;
+        return add_filter(ctx, type, ops, filter, mean, dst_size);
+    } else if (ret < 0) {
+        return ret;
+    }
+
+    return ff_sws_op_list_append(ops, &(SwsOp) {
+        .op   = filter,
+        .filter.kernel = kernel,
+        .filter.type   = type,
+    });
+}
+
+static int add_filters(SwsContext *ctx, SwsPixelType type, SwsOpList *ops,
+                       const SwsFormat *src, const SwsFormat *dst)
+{
+    /**
+     * Always perform horizontal scaling first, since it's much more likely to
+     * benefit from small integer optimizations; we should maybe flip the order
+     * here if we're downscaling the vertical resolution by a lot, though.
+     */
+    int ret = add_filter(ctx, type, ops, SWS_OP_FILTER_H, src->width, dst->width);
+    if (ret < 0)
+        return ret;
+
+    return add_filter(ctx, type, ops, SWS_OP_FILTER_V, src->height, dst->height);
+}
+
+/* The input and output domain are assumed to be normalized [0, 1] RGBA */
+static int apply_lut3d(SwsContext *ctx, SwsPixelType type, SwsOpList *ops,
+                       const SwsLut3D *lut3d)
+{
+    /* Unnormalize to LUT input domain and clamp */
+    const AVRational64 domain = Q(INPUT_LUT_SIZE - 1);
+
+    RET(ff_sws_op_list_append(ops, &(SwsOp) {
+        .op     = SWS_OP_LINEAR,
+        .lin    = LINEAR_OP_DATA(type,
+            { domain,   Q(0),   Q(0), Q(0), Q(0) },
+            {   Q(0), domain,   Q(0), Q(0), Q(0) },
+            {   Q(0),   Q(0), domain, Q(0), Q(0) },
+            {   Q(0),   Q(0),   Q(0), Q(1), Q(0) },
+        ),
+    }));
+
+    RET(ff_sws_op_list_append(ops, &(SwsOp) {
+        .op     = SWS_OP_MAX,
+        .clamp  = {{ Q(0), Q(0), Q(0) }},
+    }));
+
+    RET(ff_sws_op_list_append(ops, &(SwsOp) {
+        .op     = SWS_OP_MIN,
+        .clamp  = {{ domain, domain, domain }},
+    }));
+
+    /* Apply the 3DLUT itself */
+    RET(ff_sws_op_list_append(ops, &(SwsOp) {
+        .op     = SWS_OP_LUT_3D,
+        .lut3d.lut     = av_refstruct_ref_c(lut3d),
+        .lut3d.dynamic = lut3d->dynamic,
+    }));
+
+    /* Normalize back to [0, 1] */
+    const AVRational64 inv = ff_inv_q64(Q(UINT16_MAX));
+    RET(ff_sws_op_list_append(ops, &(SwsOp) {
+        .op     = SWS_OP_LINEAR,
+        .lin    = LINEAR_OP_DATA(type,
+            {  inv, Q(0), Q(0), Q(0), Q(0) },
+            { Q(0),  inv, Q(0), Q(0), Q(0) },
+            { Q(0), Q(0),  inv, Q(0), Q(0) },
+            { Q(0), Q(0), Q(0), Q(1), Q(0) },
+        ),
+    }));
+
+    return 0;
+}
+
+static int fmt_convert(SwsContext *ctx, const SwsFormat *src, const SwsFormat *dst,
+                       const SwsLut3D *lut3d, SwsOpList *ops, bool *incomplete)
+{
+    const SwsPixelType type = SWS_PIXEL_F32;
+    RET(decode_pixfmt(ops, src));
+    RET(decode_colors(ctx, type, ops, src, incomplete));
+    RET(add_filters(ctx, type, ops, src, dst));
+    if (lut3d)
+        RET(apply_lut3d(ctx, type, ops, lut3d));
+    RET(encode_colors(ctx, type, ops, src, dst, incomplete));
+    RET(encode_pixfmt(ops, dst));
+    return 0;
+}
+
+int ff_sws_op_list_generate(SwsContext *ctx, const SwsFormat *src,
+                            const SwsFormat *dst, const SwsLut3D *lut3d,
+                            SwsOpList **out_ops, bool *incomplete)
+{
+    /* The new code does not yet support alpha blending */
+    if (src->desc->flags & AV_PIX_FMT_FLAG_ALPHA &&
+        ctx->alpha_blend != SWS_ALPHA_BLEND_NONE)
+        return AVERROR(ENOTSUP);
+
+    /* XYZ<->RGB conversion requires application of a gamma function which
+     * are not currently implemented */
+    if ((src->desc->flags ^ dst->desc->flags) & AV_PIX_FMT_FLAG_XYZ)
+        return AVERROR(ENOTSUP);
+
+    SwsOpList *ops = ff_sws_op_list_alloc();
+    if (!ops)
+        return AVERROR(ENOMEM);
+    ops->src = *src;
+    ops->dst = *dst;
+
+    int ret = fmt_convert(ctx, src, dst, lut3d, ops, incomplete);
+    if (ret < 0)
+        goto fail;
+
+    *out_ops = ops;
+    return 0;
+
+fail:
+    ff_sws_op_list_free(&ops);
+    return ret;
+}
+
+#else /* !CONFIG_UNSTABLE */
+
+static int test_format_ops(enum AVPixelFormat format, int output)
+{
+    return 0;
+}
+
+#endif

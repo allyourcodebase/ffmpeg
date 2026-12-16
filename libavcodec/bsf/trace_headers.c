@@ -25,6 +25,7 @@
 #include "libavcodec/bsf.h"
 #include "libavcodec/bsf_internal.h"
 #include "libavcodec/cbs.h"
+#include "libavcodec/cbs_bsf.h"
 
 
 typedef struct TraceHeadersContext {

@@ -26,16 +26,19 @@
  * https://trac.videolan.org/vlc/ticket/1825#comment:6
  */
 
+#include "libavutil/attributes.h"
 #include "libavutil/avstring.h"
+#include "libavutil/mem.h"
 #include "libavutil/parseutils.h"
 #include "libavutil/bprint.h"
 #include "avcodec.h"
 #include "ass.h"
 #include "codec_internal.h"
+#include "decode.h"
 
 static int indexof(const char *s, int c)
 {
-    char *f = strchr(s, c);
+    const char *f = strchr(s, c);
     return f ? (f - s) : -1;
 }
 
@@ -99,6 +102,7 @@ static char *microdvd_load_tags(struct microdvd_tag *tags, char *s)
         /* Style */
         case 'Y':
             tag.persistent = MICRODVD_PERSISTENT_ON;
+            av_fallthrough;
         case 'y':
             while (*s && *s != '}' && s - start < 256) {
                 int style_index = indexof(MICRODVD_STYLES, *s);
@@ -117,6 +121,7 @@ static char *microdvd_load_tags(struct microdvd_tag *tags, char *s)
         /* Color */
         case 'C':
             tag.persistent = MICRODVD_PERSISTENT_ON;
+            av_fallthrough;
         case 'c':
             while (*s == '$' || *s == '#')
                 s++;
@@ -129,6 +134,7 @@ static char *microdvd_load_tags(struct microdvd_tag *tags, char *s)
         /* Font name */
         case 'F':
             tag.persistent = MICRODVD_PERSISTENT_ON;
+            av_fallthrough;
         case 'f': {
             int len = indexof(s, '}');
             if (len < 0)
@@ -143,6 +149,7 @@ static char *microdvd_load_tags(struct microdvd_tag *tags, char *s)
         /* Font size */
         case 'S':
             tag.persistent = MICRODVD_PERSISTENT_ON;
+            av_fallthrough;
         case 's':
             tag.data1 = strtol(s, &s, 10);
             if (*s != '}')
@@ -278,31 +285,32 @@ static int microdvd_decode_frame(AVCodecContext *avctx, AVSubtitle *sub,
                                  int *got_sub_ptr, const AVPacket *avpkt)
 {
     AVBPrint new_line;
-    char *line = avpkt->data;
-    char *end = avpkt->data + avpkt->size;
+    char *line = (char *)ff_decode_subtitle_text(avctx, avpkt);
     FFASSDecoderContext *s = avctx->priv_data;
     struct microdvd_tag tags[sizeof(MICRODVD_TAGS) - 1] = {{0}};
 
     if (avpkt->size <= 0)
         return avpkt->size;
+    if (!line)
+        return AVERROR(ENOMEM);
 
     av_bprint_init(&new_line, 0, 2048);
 
     // subtitle content
-    while (line < end && *line) {
+    while (*line) {
 
         // parse MicroDVD tags, and open them in ASS
         line = microdvd_load_tags(tags, line);
         microdvd_open_tags(&new_line, tags);
 
         // simple copy until EOL or forced carriage return
-        while (line < end && *line && *line != '|') {
+        while (*line && *line != '|') {
             av_bprint_chars(&new_line, *line, 1);
             line++;
         }
 
         // line split
-        if (line < end && *line == '|') {
+        if (*line == '|') {
             microdvd_close_no_persistent_tags(&new_line, tags);
             av_bprintf(&new_line, "\\N");
             line++;
@@ -335,7 +343,11 @@ static av_cold int microdvd_init(AVCodecContext *avctx)
     av_bprintf(&font_buf, "%s", ASS_DEFAULT_FONT);
 
     if (avctx->extradata) {
-        microdvd_load_tags(tags, avctx->extradata);
+        char *default_tags = av_strndup(avctx->extradata, avctx->extradata_size);
+
+        if (!default_tags)
+            return AVERROR(ENOMEM);
+        microdvd_load_tags(tags, default_tags);
         for (i = 0; i < sizeof(MICRODVD_TAGS) - 1; i++) {
             switch (av_tolower(tags[i].key)) {
             case 'y':
@@ -361,6 +373,7 @@ static av_cold int microdvd_init(AVCodecContext *avctx)
                 break;
             }
         }
+        av_free(default_tags);
     }
     return ff_ass_subtitle_header(avctx, font_buf.str, font_size, color,
                                   ASS_DEFAULT_BACK_COLOR, bold, italic,

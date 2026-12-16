@@ -1038,7 +1038,7 @@ static av_cold int init(AVFilterContext *ctx)
     };
 
 #if CONFIG_LIBFRIBIDI
-    if (s->text_shaping)
+    if (s->text_shaping && s->text_source != AV_FRAME_DATA_DETECTION_BBOXES)
         if ((err = shape_text(ctx)) < 0)
             return err;
 #endif
@@ -1150,6 +1150,7 @@ static int config_input(AVFilterLink *inlink)
 {
     AVFilterContext *ctx = inlink->dst;
     DrawTextContext *s = ctx->priv;
+    AVExpr *x_pexpr = NULL, *y_pexpr = NULL, *a_pexpr = NULL;
     char *expr;
     int ret;
 
@@ -1175,20 +1176,24 @@ static int config_input(AVFilterLink *inlink)
 
     av_lfg_init(&s->prng, av_get_random_seed());
 
+    if ((ret = av_expr_parse(&x_pexpr, expr = s->x_expr, var_names,
+                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0 ||
+        (ret = av_expr_parse(&y_pexpr, expr = s->y_expr, var_names,
+                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0 ||
+        (ret = av_expr_parse(&a_pexpr, expr = s->a_expr, var_names,
+                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0) {
+        av_log(ctx, AV_LOG_ERROR, "Failed to parse expression: %s \n", expr);
+        av_expr_free(x_pexpr);
+        av_expr_free(y_pexpr);
+        return AVERROR(EINVAL);
+    }
+
     av_expr_free(s->x_pexpr);
     av_expr_free(s->y_pexpr);
     av_expr_free(s->a_pexpr);
-    s->x_pexpr = s->y_pexpr = s->a_pexpr = NULL;
-
-    if ((ret = av_expr_parse(&s->x_pexpr, expr = s->x_expr, var_names,
-                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0 ||
-        (ret = av_expr_parse(&s->y_pexpr, expr = s->y_expr, var_names,
-                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0 ||
-        (ret = av_expr_parse(&s->a_pexpr, expr = s->a_expr, var_names,
-                             NULL, NULL, fun2_names, fun2, 0, ctx)) < 0) {
-        av_log(ctx, AV_LOG_ERROR, "Failed to parse expression: %s \n", expr);
-        return AVERROR(EINVAL);
-    }
+    s->x_pexpr = x_pexpr;
+    s->y_pexpr = y_pexpr;
+    s->a_pexpr = a_pexpr;
 
     return 0;
 }
@@ -1217,6 +1222,8 @@ static int command(AVFilterContext *ctx, const char *cmd, const char *arg, char 
         }
 
         ret = init(ctx);
+        if (ret >= 0)
+            ret = config_input(ctx->inputs[0]);
         if (ret < 0) {
             uninit(ctx);
             ctx->priv = old;
@@ -1231,7 +1238,7 @@ static int command(AVFilterContext *ctx, const char *cmd, const char *arg, char 
         av_freep(&old);
 
         ctx->priv = new;
-        return config_input(ctx->inputs[0]);
+        return 0;
     } else {
         int old_borderw = old->borderw;
         if ((ret = ff_filter_process_command(ctx, cmd, arg, res, res_len, flags)) < 0) {
@@ -1252,6 +1259,7 @@ static int command(AVFilterContext *ctx, const char *cmd, const char *arg, char 
 
 fail:
     av_log(ctx, AV_LOG_ERROR, "Failed to process command. Continuing with existing parameters.\n");
+    av_opt_free(new);
     av_freep(&new);
     return ret;
 }
@@ -1368,22 +1376,43 @@ static int draw_glyphs(AVFilterContext *ctx, AVFrame *frame,
 }
 
 // Shapes a line of text using libharfbuzz
-static int shape_text_hb(DrawTextContext *s, HarfbuzzData* hb, const char* text, int textLen)
+static int shape_text_hb(AVFilterContext *ctx, DrawTextContext *s,
+                         HarfbuzzData *hb, const char *text, int textLen)
 {
+    unsigned codepoints;
+
     hb->buf = hb_buffer_create();
-    if(!hb_buffer_allocation_successful(hb->buf))
-        goto fail;
-    hb_buffer_set_direction(hb->buf, HB_DIRECTION_LTR);
-    hb_buffer_set_script(hb->buf, HB_SCRIPT_LATIN);
-    hb_buffer_set_language(hb->buf, hb_language_from_string("en", -1));
-    hb_buffer_guess_segment_properties(hb->buf);
-    hb->font = hb_ft_font_create_referenced(s->face);
-    if(hb->font == NULL)
+    if (!hb_buffer_allocation_successful(hb->buf))
         goto fail;
     hb_buffer_add_utf8(hb->buf, text, textLen, 0, -1);
+    /* Preserve the existing FriBidi visual-order pipeline and the explicit
+     * language while letting HarfBuzz infer only the script, so complex
+     * scripts (Bengali / Indic / USE) are dispatched to the correct shaper.
+     * Setting the language explicitly keeps shaping deterministic and avoids
+     * the locale-dependent, non-threadsafe first hb_language_get_default(). */
+    hb_buffer_set_direction(hb->buf, HB_DIRECTION_LTR);
+    hb_buffer_set_language(hb->buf, hb_language_from_string("en", -1));
+    hb_buffer_guess_segment_properties(hb->buf);
+    /* Sample the buffer length here, before hb_shape() flips the buffer's
+     * content type from UNICODE to GLYPHS. */
+    codepoints = hb_buffer_get_length(hb->buf);
+    hb->font = hb_ft_font_create_referenced(s->face);
+    if (hb->font == NULL)
+        goto fail;
     hb_shape(hb->font, hb->buf, NULL, 0);
     hb->glyph_info = hb_buffer_get_glyph_infos(hb->buf, &hb->glyph_count);
     hb->glyph_pos = hb_buffer_get_glyph_positions(hb->buf, &hb->glyph_count);
+
+    if (av_log_get_level() >= AV_LOG_VERBOSE) {
+        char script_tag[5] = { 0 };
+        hb_script_t script = hb_buffer_get_script(hb->buf);
+        hb_direction_t dir = hb_buffer_get_direction(hb->buf);
+        hb_tag_to_string(hb_script_to_iso15924_tag(script), script_tag);
+        av_log(ctx, AV_LOG_VERBOSE,
+               "shape: script=%s direction=%s codepoints=%u glyphs=%u\n",
+               script_tag, hb_direction_to_string(dir),
+               codepoints, hb->glyph_count);
+    }
 
     return 0;
 fail:
@@ -1437,7 +1466,7 @@ continue_on_failed:
     // Evaluate the width of the space character if needed to replace tabs
     if (s->tab_count > 0 && !s->blank_advance64) {
         HarfbuzzData hb_data;
-        ret = shape_text_hb(s, &hb_data, " ", 1);
+        ret = shape_text_hb(ctx, s, &hb_data, " ", 1);
         if(ret != 0) {
             goto done;
         }
@@ -1475,7 +1504,7 @@ continue_on_failed2:
             TextLine *cur_line = &s->lines[line_count];
             HarfbuzzData *hb = &cur_line->hb_data;
             cur_line->cluster_offset = line_offset;
-            ret = shape_text_hb(s, hb, start, len);
+            ret = shape_text_hb(ctx, s, hb, start, len);
             if (ret != 0) {
                 goto done;
             }
@@ -1878,7 +1907,8 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *frame)
         }
     }
 
-    if (s->reload && !(inl->frame_count_out % s->reload)) {
+    if (s->reload && s->text_source != AV_FRAME_DATA_DETECTION_BBOXES &&
+        !(inl->frame_count_out % s->reload)) {
         if ((ret = ff_load_textfile(ctx, (const char *)s->textfile, &s->text, NULL)) < 0) {
             av_frame_free(&frame);
             return ret;
@@ -1910,9 +1940,13 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *frame)
                 strcat(s->text, bbox->classify_labels[j]);
             }
             s->x = bbox->x;
-            s->y = bbox->y - s->fontsize;
+            s->y = (int64_t)bbox->y - s->fontsize;
         }
-        draw_text(ctx, frame);
+        ret = draw_text(ctx, frame);
+        if (ret < 0) {
+            av_frame_free(&frame);
+            return ret;
+        }
     }
 
     return ff_filter_frame(outlink, frame);

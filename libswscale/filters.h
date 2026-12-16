@@ -23,23 +23,7 @@
 
 #include <libavutil/refstruct.h>
 
-typedef enum SwsScaler {
-    SWS_SCALE_AUTO = 0,
-    SWS_SCALE_BILINEAR, ///< bilinear filtering
-    SWS_SCALE_BICUBIC,  ///< 2-tap cubic BC-spline
-    SWS_SCALE_POINT,    ///< nearest neighbor (point sampling)
-    SWS_SCALE_AREA,     ///< area averaging
-    SWS_SCALE_GAUSSIAN, ///< 2-tap gaussian approximation
-    SWS_SCALE_SINC,     ///< unwindowed sinc
-    SWS_SCALE_LANCZOS,  ///< 3-tap sinc/sinc
-    SWS_SCALE_SPLINE,   ///< unwindowned natural cubic spline
-    SWS_SCALE_NB,       ///< not part of the ABI
-    SWS_SCALE_MAX_ENUM = 0x7FFFFFFF, ///< force size to 32 bits, not a valid filter type
-} SwsScaler;
-
-#define SWS_NUM_SCALER_PARAMS 2
-#define SWS_MAX_REDUCE_CUTOFF 0.002
-#define SWS_PARAM_DEFAULT     123456
+#include "swscale.h"
 
 /* Design constants of the filtering subsystem */
 enum {

@@ -23,6 +23,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "config.h"
+#include "libavutil/attributes.h"
 #include "swscale.h"
 #include "swscale_internal.h"
 #include "rgb2rgb.h"
@@ -31,6 +32,7 @@
 #include "libavutil/mathematics.h"
 #include "libavutil/mem_internal.h"
 #include "libavutil/bswap.h"
+#include "libavutil/imgutils.h"
 #include "libavutil/pixdesc.h"
 #include "libavutil/avassert.h"
 #include "libavutil/avconfig.h"
@@ -817,7 +819,7 @@ static void packed16togbra16(const uint8_t *src, int srcStride,
 
 static void packed30togbra10(const uint8_t *src, int srcStride,
                              uint16_t *dst[], const int dstStride[], int srcSliceH,
-                             int swap, int bpc, int width)
+                             int swap, int bpc, int shift, int width)
 {
     int x, h, i;
     int dst_alpha = dst[3] != NULL;
@@ -834,23 +836,23 @@ static void packed30togbra10(const uint8_t *src, int srcStride,
                 for (x = 0; x < width; x++) {
                     unsigned p = AV_RL32(src_line);
                     component = (p >> 20) & 0x3FF;
-                    dst[0][x] = av_bswap16(component << scale_high | component >> scale_low);
+                    dst[0][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
                     component = (p >> 10) & 0x3FF;
-                    dst[1][x] = av_bswap16(component << scale_high | component >> scale_low);
+                    dst[1][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
                     component =  p        & 0x3FF;
-                    dst[2][x] = av_bswap16(component << scale_high | component >> scale_low);
-                    dst[3][x] = av_bswap16(alpha_val);
+                    dst[2][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
+                    dst[3][x] = av_bswap16(alpha_val) << shift;
                     src_line++;
                 }
             } else {
                 for (x = 0; x < width; x++) {
                     unsigned p = AV_RL32(src_line);
                     component = (p >> 20) & 0x3FF;
-                    dst[0][x] = av_bswap16(component << scale_high | component >> scale_low);
+                    dst[0][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
                     component = (p >> 10) & 0x3FF;
-                    dst[1][x] = av_bswap16(component << scale_high | component >> scale_low);
+                    dst[1][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
                     component =  p        & 0x3FF;
-                    dst[2][x] = av_bswap16(component << scale_high | component >> scale_low);
+                    dst[2][x] = av_bswap16((component << scale_high | component >> scale_low) << shift);
                     src_line++;
                 }
             }
@@ -860,23 +862,23 @@ static void packed30togbra10(const uint8_t *src, int srcStride,
                 for (x = 0; x < width; x++) {
                     unsigned p = AV_RL32(src_line);
                     component = (p >> 20) & 0x3FF;
-                    dst[0][x] = component << scale_high | component >> scale_low;
+                    dst[0][x] = (component << scale_high | component >> scale_low) << shift;
                     component = (p >> 10) & 0x3FF;
-                    dst[1][x] = component << scale_high | component >> scale_low;
+                    dst[1][x] = (component << scale_high | component >> scale_low) << shift;
                     component =  p        & 0x3FF;
-                    dst[2][x] = component << scale_high | component >> scale_low;
-                    dst[3][x] = alpha_val;
+                    dst[2][x] = (component << scale_high | component >> scale_low) << shift;
+                    dst[3][x] = alpha_val << shift;
                     src_line++;
                 }
             } else {
                 for (x = 0; x < width; x++) {
                     unsigned p = AV_RL32(src_line);
                     component = (p >> 20) & 0x3FF;
-                    dst[0][x] = component << scale_high | component >> scale_low;
+                    dst[0][x] = (component << scale_high | component >> scale_low) << shift;
                     component = (p >> 10) & 0x3FF;
-                    dst[1][x] = component << scale_high | component >> scale_low;
+                    dst[1][x] = (component << scale_high | component >> scale_low) << shift;
                     component =  p        & 0x3FF;
-                    dst[2][x] = component << scale_high | component >> scale_low;
+                    dst[2][x] = (component << scale_high | component >> scale_low) << shift;
                     src_line++;
                 }
             }
@@ -898,6 +900,7 @@ static int Rgb16ToPlanarRgb16Wrapper(SwsInternal *c, const uint8_t *const src[],
     const AVPixFmtDescriptor *src_format = av_pix_fmt_desc_get(c->opts.src_format);
     const AVPixFmtDescriptor *dst_format = av_pix_fmt_desc_get(c->opts.dst_format);
     int bpc = dst_format->comp[0].depth;
+    int shift = dst_format->comp[0].shift;
     int alpha = src_format->flags & AV_PIX_FMT_FLAG_ALPHA;
     int swap = 0;
     int i;
@@ -934,7 +937,7 @@ static int Rgb16ToPlanarRgb16Wrapper(SwsInternal *c, const uint8_t *const src[],
         av_assert0(bpc >= 10);
         packed30togbra10(src[0], srcStride[0],
                          dst2013, stride2013, srcSliceH, swap,
-                         bpc, c->opts.src_w);
+                         bpc, shift, c->opts.src_w);
         break;
     case AV_PIX_FMT_BGR48LE:
     case AV_PIX_FMT_BGR48BE:
@@ -948,7 +951,7 @@ static int Rgb16ToPlanarRgb16Wrapper(SwsInternal *c, const uint8_t *const src[],
         av_assert0(bpc >= 10);
         packed30togbra10(src[0], srcStride[0],
                          dst1023, stride1023, srcSliceH, swap,
-                         bpc, c->opts.src_w);
+                         bpc, shift, c->opts.src_w);
         break;
     default:
         av_log(c, AV_LOG_ERROR,
@@ -1080,11 +1083,10 @@ static void gbr16ptopacked16(const uint16_t *src[], const int srcStride[],
 
 static void gbr16ptopacked30(const uint16_t *src[], const int srcStride[],
                              uint8_t *dst, int dstStride, int srcSliceH,
-                             int swap, int bpp, int width)
+                             int swap, int shift, int width)
 {
     int x, h, i;
-    int shift = bpp - 10;
-    av_assert0(bpp >= 0);
+    av_assert0(shift >= 0);
     for (h = 0; h < srcSliceH; h++) {
         uint8_t *dest = dst + dstStride * h;
 
@@ -1124,6 +1126,7 @@ static int planarRgb16ToRgb16Wrapper(SwsInternal *c, const uint8_t *const src[],
     const AVPixFmtDescriptor *src_format = av_pix_fmt_desc_get(c->opts.src_format);
     const AVPixFmtDescriptor *dst_format = av_pix_fmt_desc_get(c->opts.dst_format);
     int bits_per_sample = src_format->comp[0].depth;
+    int shift = src_format->comp[0].shift;
     int swap = 0;
     if ( HAVE_BIGENDIAN && !(src_format->flags & AV_PIX_FMT_FLAG_BE) ||
         !HAVE_BIGENDIAN &&   src_format->flags & AV_PIX_FMT_FLAG_BE)
@@ -1167,12 +1170,12 @@ static int planarRgb16ToRgb16Wrapper(SwsInternal *c, const uint8_t *const src[],
     case AV_PIX_FMT_X2RGB10LE:
         gbr16ptopacked30(src201, stride201,
                          dst[0] + srcSliceY * dstStride[0], dstStride[0],
-                         srcSliceH, swap, bits_per_sample, c->opts.src_w);
+                         srcSliceH, swap, bits_per_sample + shift - 10, c->opts.src_w);
         break;
     case AV_PIX_FMT_X2BGR10LE:
         gbr16ptopacked30(src102, stride102,
                          dst[0] + srcSliceY * dstStride[0], dstStride[0],
-                         srcSliceH, swap, bits_per_sample, c->opts.src_w);
+                         srcSliceH, swap, bits_per_sample + shift - 10, c->opts.src_w);
         break;
     default:
         av_log(c, AV_LOG_ERROR,
@@ -1291,6 +1294,7 @@ static int planarRgbaToRgbWrapper(SwsInternal *c, const uint8_t *const src[],
 
     case AV_PIX_FMT_ARGB:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_RGBA:
         gbraptopacked32(src201, stride201,
                         dst[0] + srcSliceY * dstStride[0], dstStride[0],
@@ -1299,6 +1303,7 @@ static int planarRgbaToRgbWrapper(SwsInternal *c, const uint8_t *const src[],
 
     case AV_PIX_FMT_ABGR:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_BGRA:
         gbraptopacked32(src102, stride102,
                         dst[0] + srcSliceY * dstStride[0], dstStride[0],
@@ -1347,6 +1352,7 @@ static int planarRgbToRgbWrapper(SwsInternal *c, const uint8_t *const src[],
 
     case AV_PIX_FMT_ARGB:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_RGBA:
         gbr24ptopacked32(src201, stride201,
                          dst[0] + srcSliceY * dstStride[0], dstStride[0],
@@ -1355,6 +1361,7 @@ static int planarRgbToRgbWrapper(SwsInternal *c, const uint8_t *const src[],
 
     case AV_PIX_FMT_ABGR:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_BGRA:
         gbr24ptopacked32(src102, stride102,
                          dst[0] + srcSliceY * dstStride[0], dstStride[0],
@@ -1449,12 +1456,14 @@ static int rgbToPlanarRgbWrapper(SwsInternal *c, const uint8_t *const src[],
         break;
     case AV_PIX_FMT_ARGB:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_RGBA:
         packedtogbr24p((const uint8_t *) src[0], srcStride[0], dst201,
                        stride201, srcSliceH, alpha_first, 4, c->opts.src_w);
         break;
     case AV_PIX_FMT_ABGR:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_BGRA:
         packedtogbr24p((const uint8_t *) src[0], srcStride[0], dst102,
                        stride102, srcSliceH, alpha_first, 4, c->opts.src_w);
@@ -1559,12 +1568,14 @@ static int rgbToPlanarRgbaWrapper(SwsInternal *c, const uint8_t *const src[],
         break;
     case AV_PIX_FMT_ARGB:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_RGBA:
         packed32togbrap((const uint8_t *) src[0], srcStride[0], dst201,
                         stride201, srcSliceH, alpha_first, c->opts.src_w);
         break;
     case AV_PIX_FMT_ABGR:
         alpha_first = 1;
+        av_fallthrough;
     case AV_PIX_FMT_BGRA:
         packed32togbrap((const uint8_t *) src[0], srcStride[0], dst102,
                         stride102, srcSliceH, alpha_first, c->opts.src_w);
@@ -1987,6 +1998,13 @@ static rgbConvFn findRgbConvFn(SwsInternal *c)
     return conv;
 }
 
+static inline void rgb_pixel_to_alt32(rgbConvFn conv, const uint8_t *src, uint8_t *dst, int src_bpp)
+{
+    uint32_t pixel;
+    conv(src, (uint8_t *)&pixel, src_bpp);
+    AV_WL32(dst, AV_RL32(&pixel) << 8 | 0xFF);
+}
+
 /* {RGB,BGR}{15,16,24,32,32_1} -> {RGB,BGR}{15,16,24,32} */
 static int rgbToRgbWrapper(SwsInternal *c, const uint8_t *const src[], const int srcStride[],
                            int srcSliceY, int srcSliceH, uint8_t *const dst[],
@@ -2009,6 +2027,7 @@ static int rgbToRgbWrapper(SwsInternal *c, const uint8_t *const src[], const int
               uint8_t *dstPtr = dst[0];
         int src_bswap = IS_NOT_NE(srcBpp, desc_src);
         int dst_bswap = IS_NOT_NE(dstBpp, desc_dst);
+        int row_ending_plane = -1;
 
         if ((srcFormat == AV_PIX_FMT_RGB32_1 || srcFormat == AV_PIX_FMT_BGR32_1) &&
             !isRGBA32(dstFormat))
@@ -2021,23 +2040,35 @@ static int rgbToRgbWrapper(SwsInternal *c, const uint8_t *const src[], const int
             for (i = 0; i < srcSliceH; i++)
                 dstPtr[dstStride[0] * (srcSliceY + i)] = 255;
             dstPtr += ALT32_CORR;
+            row_ending_plane = dstStride[0] > 0 ? c->opts.src_h - 1 : 0;
         }
 
         if (dstStride[0] * srcBpp == srcStride[0] * dstBpp && srcStride[0] > 0 &&
-            !(srcStride[0] % srcBpp) && !dst_bswap && !src_bswap)
-            conv(srcPtr, dstPtr + dstStride[0] * srcSliceY,
-                 (srcSliceH - 1) * srcStride[0] + c->opts.src_w * srcBpp);
-        else {
+            !(srcStride[0] % srcBpp) && !dst_bswap && !src_bswap) {
+            const int last_row = srcSliceY + srcSliceH - 1;
+            const int src_size = (srcSliceH - 1) * srcStride[0] + c->opts.src_w * srcBpp;
+            const int cut      = last_row == row_ending_plane ? srcBpp : 0;
+
+            conv(srcPtr, dstPtr + dstStride[0] * srcSliceY, src_size - cut);
+            if (cut)
+                rgb_pixel_to_alt32(conv, srcPtr + src_size - cut,
+                                   dstPtr + dstStride[0] * last_row + (c->opts.src_w - 1) * 4 - ALT32_CORR, srcBpp);
+        } else {
             int i, j;
             dstPtr += dstStride[0] * srcSliceY;
 
             for (i = 0; i < srcSliceH; i++) {
+                const uint8_t *row = srcPtr;
+                const int conv_w   = c->opts.src_w - (srcSliceY + i == row_ending_plane);
+
                 if(src_bswap) {
                     for(j=0; j<c->opts.src_w; j++)
                         ((uint16_t*)c->formatConvBuffer)[j] = av_bswap16(((uint16_t*)srcPtr)[j]);
-                    conv(c->formatConvBuffer, dstPtr, c->opts.src_w * srcBpp);
-                }else
-                    conv(srcPtr, dstPtr, c->opts.src_w * srcBpp);
+                    row = c->formatConvBuffer;
+                }
+                conv(row, dstPtr, conv_w * srcBpp);
+                if (conv_w < c->opts.src_w)
+                    rgb_pixel_to_alt32(conv, row + conv_w * srcBpp, dstPtr + conv_w * 4 - ALT32_CORR, srcBpp);
                 if(dst_bswap)
                     for(j=0; j<c->opts.src_w; j++)
                         ((uint16_t*)dstPtr)[j] = av_bswap16(((uint16_t*)dstPtr)[j]);
@@ -2129,20 +2160,9 @@ static int packedCopyWrapper(SwsInternal *c, const uint8_t *const src[],
                              const int srcStride[], int srcSliceY, int srcSliceH,
                              uint8_t *const dst[], const int dstStride[])
 {
-    if (dstStride[0] == srcStride[0] && srcStride[0] > 0)
-        memcpy(dst[0] + dstStride[0] * srcSliceY, src[0], srcSliceH * dstStride[0]);
-    else {
-        int i;
-        const uint8_t *srcPtr = src[0];
-        uint8_t *dstPtr = dst[0] + dstStride[0] * srcSliceY;
-
-        const int length = FFMIN(FFABS(dstStride[0]), FFABS(srcStride[0]));
-        for (i = 0; i < srcSliceH; i++) {
-            memcpy(dstPtr, srcPtr, length);
-            srcPtr += srcStride[0];
-            dstPtr += dstStride[0];
-        }
-    }
+    ff_copyPlane(src[0], srcStride[0], srcSliceY, srcSliceH,
+                 av_image_get_linesize(c->opts.src_format, c->opts.src_w, 0),
+                 dst[0], dstStride[0]);
     return srcSliceH;
 }
 
@@ -2358,6 +2378,8 @@ static int planarCopyWrapper(SwsInternal *c, const uint8_t *const src[],
             } else {
                 if (is16BPS(c->opts.src_format) && is16BPS(c->opts.dst_format))
                     length *= 2;
+                else if (isFloat(c->opts.src_format) && isFloat(c->opts.dst_format))
+                    length *= 4;
                 else if (desc_src->comp[0].depth == 1)
                     length >>= 3; // monowhite/black
                 for (i = 0; i < height; i++) {
@@ -2658,7 +2680,7 @@ void ff_get_unscaled_swscale(SwsInternal *c)
         (srcFormat == AV_PIX_FMT_NV24 || srcFormat == AV_PIX_FMT_NV42))
         c->convert_unscaled = nv24ToYuv420Wrapper;
 
-#define isPlanarGray(x) (isGray(x) && (x) != AV_PIX_FMT_YA8 && (x) != AV_PIX_FMT_YA16LE && (x) != AV_PIX_FMT_YA16BE)
+#define isPlanarGray(x) (isGray(x) && !isALPHA(x))
 
     /* simple copy */
     if ( srcFormat == dstFormat ||
@@ -2690,6 +2712,8 @@ void ff_get_unscaled_swscale(SwsInternal *c)
     ff_get_unscaled_swscale_arm(c);
 #elif ARCH_AARCH64
     ff_get_unscaled_swscale_aarch64(c);
+#elif ARCH_LOONGARCH64 && HAVE_LSX
+    ff_get_unscaled_swscale_loongarch(c);
 #endif
 }
 

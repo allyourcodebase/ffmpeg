@@ -25,10 +25,12 @@
 
 #include <stdbool.h>
 
+#include "libavutil/attributes.h"
 #include "libavutil/avassert.h"
 #include "libavutil/fifo.h"
 #include "libavutil/mem.h"
 #include "libavutil/tree.h"
+#include "libavutil/refstruct.h"
 
 #include "libavcodec/bsf.h"
 #include "libavcodec/bsf_internal.h"
@@ -38,7 +40,6 @@
 #include "libavcodec/h264_parse.h"
 #include "libavcodec/h264_ps.h"
 #include "libavcodec/hevc/ps.h"
-#include "libavutil/refstruct.h"
 
 // Damaged frames leave their up to 2 timestamp nodes behind unconsumed.
 // This many damaged frames are tolerated before the oldest leftovers are
@@ -263,7 +264,7 @@ static int h264_filter(AVBSFContext *ctx)
     AVPacket *in;
     int output_picture_number = INT_MIN;
     int field_poc[2];
-    int queued = 0, ret;
+    int queued = 0, nb_pictures = 0, ret;
 
     ret = ff_bsf_get_packet(ctx, &in);
     if (ret < 0)
@@ -284,7 +285,7 @@ static int h264_filter(AVBSFContext *ctx)
             h264->poc.prev_frame_num_offset = 0;
             h264->poc.prev_poc_msb          =
             h264->poc.prev_poc_lsb          = 0;
-        // fall-through
+            av_fallthrough;
         case H264_NAL_SLICE: {
             const H264RawSlice *slice = unit->content;
             const H264RawSliceHeader *header = &slice->header;
@@ -339,6 +340,11 @@ static int h264_filter(AVBSFContext *ctx)
             }
 
             if (output_picture_number != h264->last_poc) {
+                if (++nb_pictures > 2) {
+                    av_log(ctx, AV_LOG_ERROR, "More than two pictures in a packet\n");
+                    ret = AVERROR_INVALIDDATA;
+                    goto fail;
+                }
                 if (h264->last_poc != INT_MIN) {
                     int64_t diff = FFABS(h264->last_poc - (int64_t)output_picture_number);
 

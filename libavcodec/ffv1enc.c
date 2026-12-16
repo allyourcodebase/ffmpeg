@@ -42,6 +42,19 @@
 #include "ffv1.h"
 #include "ffv1enc.h"
 
+#define REMAP_MAX_LOG2_MUL_COUNT 10
+#define REMAP_MAX_MUL_COUNT      (1 << REMAP_MAX_LOG2_MUL_COUNT)
+#define REMAP_MAX_LOG2_MUL       22
+#define FFV1_MAX_MUL_COUNT       4096
+
+/* Scratch buffers for 32-bit float remap, kept off the stack (each ~152 KiB).
+ * Allocated per slice only when a 32-bit remap is actually used. */
+struct FFV1RemapBuffers {
+    int   mul_all[REMAP_MAX_LOG2_MUL_COUNT + 1][REMAP_MAX_MUL_COUNT + 1];
+    float score_tab_all[REMAP_MAX_MUL_COUNT + 1][REMAP_MAX_LOG2_MUL + 1];
+    int   mul[FFV1_MAX_MUL_COUNT + 1];
+};
+
 static const int8_t quant5_10bit[256] = {
      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,
      1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
@@ -435,7 +448,7 @@ static void set_micro_version(FFV1Context *f)
         if (f->version == 3) {
             f->micro_version = 4;
         } else if (f->version == 4) {
-            f->micro_version = 9;
+            f->micro_version = 10;
         } else
             av_assert0(0);
 
@@ -480,6 +493,8 @@ av_cold int ff_ffv1_write_extradata(AVCodecContext *avctx)
     put_symbol(&c, state, f->chroma_h_shift, 0);
     put_symbol(&c, state, f->chroma_v_shift, 0);
     put_rac(&c, state, f->transparency);
+    if (f->colorspace == 2)
+        put_symbol(&c, state, f->bayer_order, 0); /* 0 = RGGB */
     put_symbol(&c, state, f->num_h_slices - 1, 0);
     put_symbol(&c, state, f->num_v_slices - 1, 0);
 
@@ -504,6 +519,8 @@ av_cold int ff_ffv1_write_extradata(AVCodecContext *avctx)
     if (f->version > 2) {
         put_symbol(&c, state, f->ec, 0);
         put_symbol(&c, state, f->intra = (f->avctx->gop_size < 2), 0);
+        if (f->combined_version >= 0x40004)
+            put_symbol(&c, state, f->flt, 0);
     }
 
     f->avctx->extradata_size = ff_rac_terminate(&c, 0);
@@ -566,9 +583,9 @@ static int sort_stt(FFV1Context *s, uint8_t stt[256])
 int ff_ffv1_encode_determine_slices(AVCodecContext *avctx)
 {
     FFV1Context *s = avctx->priv_data;
-    int plane_count = 1 + 2*s->chroma_planes + s->transparency;
-    int max_h_slices = AV_CEIL_RSHIFT(avctx->width , s->chroma_h_shift);
-    int max_v_slices = AV_CEIL_RSHIFT(avctx->height, s->chroma_v_shift);
+    int plane_count = 1 + 2*s->chroma_planes + s->bayer + s->transparency;
+    int max_h_slices = AV_CEIL_RSHIFT(avctx->width , s->bayer ? 1 : s->chroma_h_shift);
+    int max_v_slices = AV_CEIL_RSHIFT(avctx->height, s->bayer ? 1 : s->chroma_v_shift);
     s->num_v_slices = (avctx->width > 352 || avctx->height > 288 || !avctx->slices) ? 2 : 1;
     s->num_v_slices = FFMIN(s->num_v_slices, max_v_slices);
     for (; s->num_v_slices <= 32; s->num_v_slices++) {
@@ -687,6 +704,21 @@ av_cold int ff_ffv1_encode_init(AVCodecContext *avctx)
         }
     }
 
+    /* Small context set: only the two nearest gradients, coarsely quantized.
+     * With many slices there is too little data per slice for large context
+     * sets to adapt, and this codes smaller while using a fraction of the
+     * state. */
+    if (s->context_model == 2) {
+        const int8_t *q5 = (s->qtable == -1 && s->bits_per_raw_sample <= 8) || s->qtable == 1 ?
+                           quant5 : quant5_10bit;
+        s->quant_table_count = 3;
+        for (i = 0; i < 256; i++) {
+            s->quant_tables[2][0][i] =   q5[i];
+            s->quant_tables[2][1][i] = 5*q5[i];
+        }
+        s->context_count[2] = (5 * 5 + 1) / 2;
+    }
+
     if ((ret = ff_ffv1_allocate_initial_states(s)) < 0)
         return ret;
 
@@ -694,6 +726,8 @@ av_cold int ff_ffv1_encode_init(AVCodecContext *avctx)
         s->plane_count = 2;
     if (!s->chroma_planes && s->version > 3)
         s->plane_count--;
+    if (s->bayer)
+        s->plane_count = 3;
 
     s->picture_number = 0;
 
@@ -804,6 +838,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
     FFV1Context *s = avctx->priv_data;
     const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(pix_fmt);
 
+    s->bayer = 0;
     s->plane_count = 3;
     switch(pix_fmt) {
     case AV_PIX_FMT_GRAY9:
@@ -815,6 +850,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
     case AV_PIX_FMT_YUVA420P9:
         if (!avctx->bits_per_raw_sample)
             s->bits_per_raw_sample = 9;
+        av_fallthrough;
     case AV_PIX_FMT_GRAY10:
     case AV_PIX_FMT_YUV444P10:
     case AV_PIX_FMT_YUV440P10:
@@ -825,6 +861,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
     case AV_PIX_FMT_YUVA420P10:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 10;
+        av_fallthrough;
     case AV_PIX_FMT_GRAY12:
     case AV_PIX_FMT_YUV444P12:
     case AV_PIX_FMT_YUV440P12:
@@ -834,6 +871,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
     case AV_PIX_FMT_YUVA422P12:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 12;
+        av_fallthrough;
     case AV_PIX_FMT_GRAY14:
     case AV_PIX_FMT_YUV444P14:
     case AV_PIX_FMT_YUV420P14:
@@ -841,6 +879,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 14;
         s->packed_at_lsb = 1;
+        av_fallthrough;
     case AV_PIX_FMT_GRAY16:
     case AV_PIX_FMT_P016:
     case AV_PIX_FMT_P216:
@@ -863,6 +902,7 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
             return AVERROR_INVALIDDATA;
         }
         s->version = FFMAX(s->version, 1);
+        av_fallthrough;
     case AV_PIX_FMT_GRAY8:
     case AV_PIX_FMT_YA8:
     case AV_PIX_FMT_NV12:
@@ -906,6 +946,14 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
         s->use32bit = 1;
         s->version = FFMAX(s->version, 1);
         break;
+    case AV_PIX_FMT_BAYER_RGGB16:
+        s->colorspace = 2;
+        s->chroma_planes = 1;
+        s->bits_per_raw_sample = 16;
+        s->use32bit = 1;
+        s->version = FFMAX(s->version, 4);
+        s->bayer = 1;
+        break;
     case AV_PIX_FMT_GBRP:
     case AV_PIX_FMT_0RGB32:
         s->colorspace = 1;
@@ -915,26 +963,31 @@ av_cold int ff_ffv1_encode_setup_plane_info(AVCodecContext *avctx,
     case AV_PIX_FMT_GBRP9:
         if (!avctx->bits_per_raw_sample)
             s->bits_per_raw_sample = 9;
+        av_fallthrough;
     case AV_PIX_FMT_X2BGR10:
     case AV_PIX_FMT_X2RGB10:
     case AV_PIX_FMT_GBRP10:
     case AV_PIX_FMT_GBRAP10:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 10;
+        av_fallthrough;
     case AV_PIX_FMT_GBRP12:
     case AV_PIX_FMT_GBRAP12:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 12;
+        av_fallthrough;
     case AV_PIX_FMT_GBRP14:
     case AV_PIX_FMT_GBRAP14:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 14;
+        av_fallthrough;
     case AV_PIX_FMT_GBRP16:
     case AV_PIX_FMT_GBRAP16:
     case AV_PIX_FMT_GBRPF16:
     case AV_PIX_FMT_GBRAPF16:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
             s->bits_per_raw_sample = 16;
+        av_fallthrough;
     case AV_PIX_FMT_GBRPF32:
     case AV_PIX_FMT_GBRAPF32:
         if (!avctx->bits_per_raw_sample && !s->bits_per_raw_sample)
@@ -991,6 +1044,11 @@ static av_cold int encode_init_internal(AVCodecContext *avctx)
     if (ret < 0)
         return ret;
 
+    if (s->bayer && (avctx->width & 1 || avctx->height & 1)) {
+        av_log(avctx, AV_LOG_ERROR, "bayer requires even dimensions\n");
+        return AVERROR(EINVAL);
+    }
+
     if (s->bits_per_raw_sample > (s->version > 3 ? 16 : 8) && !s->remap_mode) {
         if (s->ac == AC_GOLOMB_RICE) {
             av_log(avctx, AV_LOG_INFO,
@@ -1027,6 +1085,11 @@ static av_cold int encode_init_internal(AVCodecContext *avctx)
         }
         av_assert0(s->remap_mode >= 0);
         if (s->remap_mode) {
+            if (s->bits_per_raw_sample == 32) {
+                sc->remap_buf = av_mallocz(sizeof(*sc->remap_buf));
+                if (!sc->remap_buf)
+                    return AVERROR(ENOMEM);
+            }
             for (int p = 0; p < 1 + 2*s->chroma_planes + s->transparency ; p++) {
                 if (s->bits_per_raw_sample == 32) {
                     sc->unit[p] = av_malloc_array(sc->slice_width, sc->slice_height * sizeof(**sc->unit));
@@ -1096,7 +1159,7 @@ static void encode_slice_header(FFV1Context *f, FFV1SliceContext *sc)
         if (sc->slice_coding_mode == 1)
             ff_ffv1_clear_slice_state(f, sc);
         put_symbol(c, state, sc->slice_coding_mode, 0);
-        if (sc->slice_coding_mode != 1 && f->colorspace == 1) {
+        if (sc->slice_coding_mode != 1 && f->colorspace != 0) {
             put_symbol(c, state, sc->slice_rct_by_coef, 0);
             put_symbol(c, state, sc->slice_rct_ry_coef, 0);
         }
@@ -1199,6 +1262,69 @@ static void choose_rct_params(const FFV1Context *f, FFV1SliceContext *sc,
     sc->slice_rct_ry_coef = rct_y_coeff[best][0];
 }
 
+static void choose_rct_params_bayer(const FFV1Context *f, FFV1SliceContext *sc,
+                                    const uint8_t *src[4], const int stride[4],
+                                    int w, int h)
+{
+    static const int rct_y_coeff[NB_Y_COEFF][2] = {
+        { 0, 0 }, { 1, 1 }, { 2, 2 }, { 0, 2 }, { 2, 0 }, { 4, 0 }, { 0, 4 }, { 0, 3 },
+        { 3, 0 }, { 3, 1 }, { 1, 3 }, { 1, 2 }, { 2, 1 }, { 0, 1 }, { 1, 0 },
+    };
+    int stat[NB_Y_COEFF] = {0};
+    int16_t *sample[3];
+    int i, best;
+
+    /* Walk in 2x2 blocks, build per-block gm/b/r, evaluate prediction-error */
+    w >>= 1;
+    for (i = 0; i < 3; i++)
+        sample[i] = sc->sample_buffer + i*w;
+
+    for (int y = 0; y < h; y += 2) {
+        int last_gm = 0, last_b = 0, last_r = 0;
+        for (int x = 0; x < w; x++) {
+            const uint16_t *l1 = (const uint16_t *)(src[0] + stride[0]*(y + 0) + x*2*2);
+            const uint16_t *l2 = (const uint16_t *)(src[0] + stride[0]*(y + 1) + x*2*2);
+            int r  = l1[0];
+            int gr = l1[1];
+            int gb = l2[0];
+            int b  = l2[1];
+            int gd = gr - gb;
+            int gm = gb + (gd >> 1);
+
+            int agm = gm - last_gm;
+            int ab  = b  - last_b;
+            int ar  = r  - last_r;
+
+            if (x && y) {
+                int bgm = agm - sample[0][x];
+                int bb  = ab  - sample[1][x];
+                int br  = ar  - sample[2][x];
+
+                br -= bgm;
+                bb -= bgm;
+
+                for (i = 0; i < NB_Y_COEFF; i++)
+                    stat[i] += FFABS(bgm + ((br*rct_y_coeff[i][0] + bb*rct_y_coeff[i][1]) >> 2));
+            }
+            sample[0][x] = agm;
+            sample[1][x] = ab;
+            sample[2][x] = ar;
+
+            last_gm = gm;
+            last_b  = b;
+            last_r  = r;
+        }
+    }
+
+    best = 0;
+    for (i = 1; i < NB_Y_COEFF; i++)
+        if (stat[i] < stat[best])
+            best = i;
+
+    sc->slice_rct_by_coef = rct_y_coeff[best][1];
+    sc->slice_rct_ry_coef = rct_y_coeff[best][0];
+}
+
 static void encode_histogram_remap(FFV1Context *f, FFV1SliceContext *sc)
 {
     int len = 1 << f->bits_per_raw_sample;
@@ -1291,7 +1417,7 @@ static int encode_float32_remap_segment(FFV1SliceContext *sc,
 {
     const int pixel_num = sc->slice_width * sc->slice_height;
     uint8_t state[2][3][32];
-    int mul[4096+1];
+    int *mul = sc->remap_buf->mul;
     RangeCoder rc = sc->c;
     int lu = 0;
     int run = 0;
@@ -1413,13 +1539,16 @@ static void encode_float32_remap(FFV1Context *f, FFV1SliceContext *sc,
     const int stair_mode          = ((int[]){  0,  0,  0,  1,  0,   0})[f->remap_optimizer];
     const int magic_log2          = ((int[]){  1,  1,  1,  1,  0,   0})[f->remap_optimizer];
 
+    av_assert0(max_log2_mul_count <= REMAP_MAX_LOG2_MUL_COUNT);
+    av_assert0(max_log2_mul       <= REMAP_MAX_LOG2_MUL);
+
     for (int p= 0; p < 1 + 2*f->chroma_planes + f->transparency; p++) {
         int best_log2_mul_count = 0;
-        float score_sum[11] = {0};
-        int mul_all[11][1025];
-
+        float score_sum[REMAP_MAX_LOG2_MUL_COUNT + 1] = {0};
+        int (*mul_all)[REMAP_MAX_MUL_COUNT + 1] = sc->remap_buf->mul_all;
+        float (*score_tab_all)[REMAP_MAX_LOG2_MUL + 1] = sc->remap_buf->score_tab_all;
         for (int log2_mul_count= 0; log2_mul_count <= max_log2_mul_count; log2_mul_count += log2_mul_count_step) {
-            float score_tab_all[1025][23] = {0};
+            memset(score_tab_all, 0, sizeof(sc->remap_buf->score_tab_all));
             int64_t last_val = -1;
             int *mul_tab = mul_all[log2_mul_count];
             int last_mul_index = -1;
@@ -1559,6 +1688,86 @@ static int encode_float32_rgb_frame(FFV1Context *f, FFV1SliceContext *sc,
     return 0;
 }
 
+static int encode_bayer_frame(FFV1Context *f, FFV1SliceContext *sc,
+                              const uint8_t *src[4],
+                              int w, int h, const int stride[4], int ac)
+{
+    const int pass1 = !!(f->avctx->flags & AV_CODEC_FLAG_PASS1);
+    const int ring_size = f->context_model ? 3 : 2;
+    TYPE *sample[4][3];
+
+    int bits[4], offset;
+    ff_ffv1_compute_bits_per_plane(f, sc, bits, &offset, NULL, f->bits_per_raw_sample);
+
+    w >>= 1;
+
+    sc->run_index = 0;
+
+    for (int p = 0; p < MAX_PLANES; ++p)
+        sample[p][2] = RENAME(sc->sample_buffer);
+
+    memset(RENAME(sc->sample_buffer), 0, ring_size * MAX_PLANES *
+           (w + 6) * sizeof(*RENAME(sc->sample_buffer)));
+
+    for (int y = 0; y < h; y += 2) {
+        for (int i = 0; i < ring_size; i++)
+            for (int p = 0; p < MAX_PLANES; p++)
+                sample[p][i] = RENAME(sc->sample_buffer) + p*ring_size*(w+6) +
+                               ((h+i-y/2) % ring_size)*(w+6) + 3;
+
+        for (int x = 0; x < w; x++) {
+            const uint16_t *l1 = ((const uint16_t*)(src[0] + stride[0]*(y + 0) + x*2*2));
+            const uint16_t *l2 = ((const uint16_t*)(src[0] + stride[0]*(y + 1) + x*2*2));
+
+            int r, gr, gb, b;
+            r  = l1[0];
+            gr = l1[1];
+            gb = l2[0];
+            b  = l2[1];
+
+            if (sc->slice_coding_mode != 1) {
+               /**
+                * Bayer 2x2 RCT, based on:
+                * "Reversible color transform for Bayer color filter array images", S. Poomrittigul et al,
+                * APSIPA Transactions on Signal and Information Processing (2013) 2 (1): 1-10,
+                * doi:10.1017/ATSIP.2013.6 */
+               int gd = gr - gb;
+               int gm = gb + (gd >> 1);
+
+                b -= gm;
+                r -= gm;
+                gm += (b * sc->slice_rct_by_coef + r * sc->slice_rct_ry_coef) >> 2;
+                b += offset;
+                r += offset;
+                gd += offset;
+
+                gr = gm;
+                gb = gd;
+            }
+
+            sample[0][0][x] = gr;
+            sample[1][0][x] = gb;
+            sample[2][0][x] = b;
+            sample[3][0][x] = r;
+        }
+
+        for (int p = 0; p < 4; p++) {
+            int ret;
+            sample[p][0][-1] = sample[p][1][0  ];
+            sample[p][1][ w] = sample[p][1][w-1];
+            /* Plane contexts: gm=0 (luma), b-gm/r-gm=1 (chroma diff from
+             * green), gd=2 (own context - green-green diff has different
+             * statistics from both luma and chroma). */
+            ret = RENAME(encode_line)(f, sc, f->avctx, w, sample[p],
+                                      p == 1 ? 2 : (p > 1),
+                                      bits[p], ac, pass1);
+            if (ret < 0)
+                return ret;
+        }
+    }
+
+    return 0;
+}
 
 static int encode_slice(AVCodecContext *c, void *arg)
 {
@@ -1583,6 +1792,8 @@ static int encode_slice(AVCodecContext *c, void *arg)
     sc->slice_coding_mode = 0;
     if (f->version > 3 && f->colorspace == 1) {
         choose_rct_params(f, sc, planes, p->linesize, width, height);
+    } else if (f->bayer) {
+        choose_rct_params_bayer(f, sc, planes, p->linesize, width, height);
     } else {
         sc->slice_rct_by_coef = 1;
         sc->slice_rct_ry_coef = 1;
@@ -1654,6 +1865,8 @@ retry:
         ret |= encode_plane(f, sc, p->data[0] + (ps>>1) + ps*x + y*p->linesize[0], width, height, p->linesize[0], 1, 1, 2, ac);
     } else if (f->bits_per_raw_sample == 32) {
         ret = encode_float32_rgb_frame(f, sc, planes, width, height, p->linesize, ac);
+    } else if (f->bayer) {
+        ret = encode_bayer_frame(f, sc, planes, width, height, p->linesize, ac);
     } else if (f->use32bit) {
         ret = encode_rgb_frame32(f, sc, planes, width, height, p->linesize, ac);
     } else {
@@ -1696,7 +1909,7 @@ size_t ff_ffv1_encode_buffer_size(AVCodecContext *avctx)
     if (f->version > 3) {
         maxsize *= f->bits_per_raw_sample + 1;
         if (f->remap_mode)
-            maxsize += f->slice_count * 70000 * (1 + 2*f->chroma_planes + f->transparency);
+            maxsize += f->slice_count * 70000 * (1 + 2*f->chroma_planes + f->bayer + f->transparency);
     } else {
         maxsize += f->slice_count * 2 * (avctx->width + avctx->height); //for bug with slices that code some pixels more than once
         maxsize *= 8*(2*f->bits_per_raw_sample + 5);
@@ -1882,7 +2095,7 @@ static const AVOption options[] = {
         { "ac", "Range with custom table (the ac option exists for compatibility and is deprecated)", 0, AV_OPT_TYPE_CONST,
             { .i64 = 1 }, INT_MIN, INT_MAX, VE, .unit = "coder" },
     { "context", "Context model", OFFSET(context_model), AV_OPT_TYPE_INT,
-            { .i64 = 0 }, 0, 1, VE },
+            { .i64 = 0 }, 0, 2, VE },
     { "qtable", "Quantization table", OFFSET(qtable), AV_OPT_TYPE_INT,
             { .i64 = -1 }, -1, 2, VE , .unit = "qtable"},
         { "default", NULL, 0, AV_OPT_TYPE_CONST,
@@ -1947,7 +2160,8 @@ const FFCodec ff_ffv1_encoder = {
         AV_PIX_FMT_YUV440P10, AV_PIX_FMT_YUV440P12,
         AV_PIX_FMT_YAF16,
         AV_PIX_FMT_GRAYF16,
-        AV_PIX_FMT_GBRPF16, AV_PIX_FMT_GBRPF32),
+        AV_PIX_FMT_GBRPF16, AV_PIX_FMT_GBRPF32,
+        AV_PIX_FMT_BAYER_RGGB16),
     .color_ranges   = AVCOL_RANGE_MPEG,
     .p.priv_class   = &ffv1_class,
     .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP | FF_CODEC_CAP_EOF_FLUSH,

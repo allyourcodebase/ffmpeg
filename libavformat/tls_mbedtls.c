@@ -32,6 +32,8 @@
 #include <psa/crypto.h>
 #endif
 
+#include "config_components.h"
+
 #include "avformat.h"
 #include "internal.h"
 #include "network.h"
@@ -184,7 +186,7 @@ static int mbedtls_gen_x509_cert(mbedtls_pk_context *key, char *cert_buf, size_t
     ret = av_random_bytes((uint8_t *)serial, sizeof(serial));
     if (ret < 0) {
         av_log(NULL, AV_LOG_ERROR, "Failed to generate random serial number!\n");
-        return ret;
+        goto end;
     }
 
     if ((ret = mbedtls_x509write_crt_set_serial_raw(&crt, serial, sizeof(serial))) != 0) {
@@ -206,7 +208,7 @@ static int mbedtls_gen_x509_cert(mbedtls_pk_context *key, char *cert_buf, size_t
     if ((ret = mbedtls_x509write_crt_pem(&crt, cert_buf, cert_sz,
                                         mbedtls_ctr_drbg_random, &ctr_drbg)) != 0) {
         av_log(NULL, AV_LOG_ERROR, "mbedtls_x509write_crt_pem returned %d\n", ret);
-        return ret;
+        goto end;
     }
 
 end:
@@ -383,6 +385,7 @@ static int mbedtls_recv(void *ctx, unsigned char *buf, size_t len)
     URLContext *h = shr->is_dtls ? shr->udp : shr->tcp;
     int ret = ffurl_read(h, buf, len);
     if (ret >= 0) {
+#if CONFIG_UDP_PROTOCOL
         if (shr->is_dtls && shr->listen && !tls_ctx->dest_addr_len) {
             int err_ret;
 
@@ -394,6 +397,10 @@ static int mbedtls_recv(void *ctx, unsigned char *buf, size_t len)
             }
             av_log(tls_ctx, AV_LOG_TRACE, "Set UDP remote addr on UDP socket, now 'connected'\n");
         }
+#endif
+        /* Skip non-DTLS packets such as STUN to avoid failures. */
+        if (shr->is_dtls && !ff_is_dtls_packet(buf, ret))
+            return MBEDTLS_ERR_SSL_WANT_READ;
         return ret;
     }
     if (h->max_packet_size && len > h->max_packet_size)
@@ -514,6 +521,9 @@ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **op
 
     if (!shr->external_sock) {
         if ((ret = ff_tls_open_underlying(shr, h, uri, options)) < 0)
+            goto fail;
+    } else if (!shr->host) {
+        if ((ret = ff_tls_parse_host(shr, shr->underlying_host, sizeof(shr->underlying_host), NULL, uri)) < 0)
             goto fail;
     }
 

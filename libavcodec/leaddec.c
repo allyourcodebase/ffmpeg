@@ -30,6 +30,7 @@
 #include "jpegquanttables.h"
 #include "jpegtables.h"
 #include "leaddata.h"
+#include "libavutil/attributes.h"
 #include "libavutil/mem.h"
 #include "libavutil/mem_internal.h"
 #include "libavutil/thread.h"
@@ -160,7 +161,7 @@ static int lead_decode_frame(AVCodecContext *avctx, AVFrame * frame,
     case 0x6:
     case 0x8000:
         yuv20p_half = 1;
-        // fall-through
+        av_fallthrough;
     case 0x1000:
         avctx->pix_fmt = AV_PIX_FMT_YUV420P;
         break;
@@ -239,7 +240,7 @@ static int lead_decode_frame(AVCodecContext *avctx, AVFrame * frame,
                         ret = decode_block(s, &gb, dc_vlc, dc_bits, ac_vlc, ac_bits,
                             dc_pred + plane, dequant[!(b < 4)], tmp, 8);
                         for (int yy = 0; yy < 8 && y + yy < avctx->height / 2; yy++)
-                            memcpy(frame->data[plane] + (y+yy)*frame->linesize[plane] + x, tmp + yy, 8);
+                            memcpy(frame->data[plane] + (y+yy)*frame->linesize[plane] + x, tmp + 8*yy, 8);
                     } else {
                         ret = decode_block(s, &gb, dc_vlc, dc_bits, ac_vlc, ac_bits,
                             dc_pred + plane, dequant[!(b < 4)],

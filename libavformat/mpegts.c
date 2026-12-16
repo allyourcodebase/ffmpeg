@@ -43,6 +43,7 @@
 #include "demux.h"
 #include "mpeg.h"
 #include "isom.h"
+#include "id3v2.h"
 #if CONFIG_ICONV
 #include <iconv.h>
 #endif
@@ -119,15 +120,34 @@ struct Stream {
 
 #define MAX_STREAMS_PER_PROGRAM 128
 #define MAX_PIDS_PER_PROGRAM (MAX_STREAMS_PER_PROGRAM + 2)
+
+struct StreamGroup {
+    enum AVStreamGroupParamsType type;
+    int id;
+    int dep_pid; /* PID of the linked dependency stream */
+    unsigned int nb_streams;
+    AVStream *streams[MAX_STREAMS_PER_PROGRAM];
+};
+
+/* Keep program_swap() in sync when adding fields. */
 struct Program {
     unsigned int id; // program id/service id
     unsigned int nb_pids;
     unsigned int pids[MAX_PIDS_PER_PROGRAM];
     unsigned int nb_streams;
     struct Stream streams[MAX_STREAMS_PER_PROGRAM];
+    unsigned int nb_stream_groups;
+    struct StreamGroup stream_groups[MAX_STREAMS_PER_PROGRAM];
 
     /** have we found pmt for this program */
     int pmt_found;
+};
+
+/* Subset of struct Program needed by find_matching_stream().  Keeping this
+ * small avoids a ~131 KiB stack frame in pmt_cb(). */
+struct ProgramStreams {
+    unsigned int nb_streams;
+    struct Stream streams[MAX_STREAMS_PER_PROGRAM];
 };
 
 struct MpegTSContext {
@@ -315,7 +335,34 @@ static void clear_program(struct Program *p)
         return;
     p->nb_pids = 0;
     p->nb_streams = 0;
+    p->nb_stream_groups = 0;
+    memset(p->stream_groups, 0, sizeof(p->stream_groups));
     p->pmt_found = 0;
+}
+
+/* Swap two programs without a struct Program-sized stack temporary. */
+static void program_swap(struct Program *a, struct Program *b)
+{
+    int n;
+
+    FFSWAP(unsigned int, a->id, b->id);
+
+    n = FFMAX(a->nb_pids, b->nb_pids);
+    FFSWAP(unsigned int, a->nb_pids, b->nb_pids);
+    for (int i = 0; i < n; i++)
+        FFSWAP(unsigned int, a->pids[i], b->pids[i]);
+
+    n = FFMAX(a->nb_streams, b->nb_streams);
+    FFSWAP(unsigned int, a->nb_streams, b->nb_streams);
+    for (int i = 0; i < n; i++)
+        FFSWAP(struct Stream, a->streams[i], b->streams[i]);
+
+    n = FFMAX(a->nb_stream_groups, b->nb_stream_groups);
+    FFSWAP(unsigned int, a->nb_stream_groups, b->nb_stream_groups);
+    for (int i = 0; i < n; i++)
+        FFSWAP(struct StreamGroup, a->stream_groups[i], b->stream_groups[i]);
+
+    FFSWAP(int, a->pmt_found, b->pmt_found);
 }
 
 static void clear_programs(MpegTSContext *ts)
@@ -586,7 +633,7 @@ static void mpegts_close_filter(MpegTSContext *ts, MpegTSFilter *filter)
         av_buffer_unref(&pes->buffer);
         /* referenced private data will be freed later in
          * avformat_close_input (pes->st->priv_data == pes) */
-        if (!pes->st || pes->merged_st || !pes->st->priv_data) {
+        if (!pes->st || pes->st->priv_data != pes) {
             av_freep(&filter->u.pes_filter.opaque);
         }
     }
@@ -1029,6 +1076,30 @@ static void new_data_packet(const uint8_t *buffer, int len, AVPacket *pkt)
     pkt->size = len;
 }
 
+static int timed_id3_update_metadata(AVStream *s, AVPacket *pkt)
+{
+    FFIOContext id3_buf;
+    ID3v2ExtraMeta *extra_meta = NULL;
+    AVDictionary *metadata = NULL;
+    int ret = 0;
+
+    ffio_init_read_context(&id3_buf, pkt->data, pkt->size);
+    ff_id3v2_read_dict(NULL, &id3_buf.pub, &metadata, ID3v2_DEFAULT_MAGIC, &extra_meta);
+    ret = ff_id3v2_parse_priv_dict(&metadata, extra_meta);
+    ff_id3v2_free_extra_meta(&extra_meta);
+
+    if (ret < 0 || !av_dict_count(metadata))
+        goto end;
+
+    ret = av_dict_copy(&s->metadata, metadata, 0);
+    if (ret == 0)
+        s->event_flags |= AVSTREAM_EVENT_FLAG_METADATA_UPDATED;
+
+end:
+    av_dict_free(&metadata);
+    return ret;
+}
+
 static int new_pes_packet(PESContext *pes, AVPacket *pkt)
 {
     uint8_t *sd;
@@ -1082,6 +1153,12 @@ static int new_pes_packet(PESContext *pes, AVPacket *pkt)
     if (!sd)
         return AVERROR(ENOMEM);
     *sd = pes->stream_id;
+
+    if (pes->st->codecpar->codec_id == AV_CODEC_ID_TIMED_ID3) {
+        int ret = timed_id3_update_metadata(pes->st, pkt);
+        if (ret < 0)
+            return ret;
+    }
 
     return 0;
 }
@@ -1938,82 +2015,87 @@ static int parse_mpeg2_extension_descriptor(AVFormatContext *fc, AVStream *st, i
         break;
     case LCEVC_VIDEO_DESCRIPTOR:
         {
-            AVStreamGroup *stg = NULL;
+            struct Program *p = get_program(ts, prg_id);
+            struct StreamGroup *stg;
             int lcevc_stream_tag = get8(pp, desc_end);
-            int ret, i;
+            int i;
 
-            if (!get_program(ts, prg_id))
+            if (!p)
                 return 0;
 
             if (st->codecpar->codec_id != AV_CODEC_ID_LCEVC)
                 return AVERROR_INVALIDDATA;
 
-            for (i = 0; i < fc->nb_stream_groups; i++) {
-                stg = fc->stream_groups[i];
+            for (i = 0; i < p->nb_stream_groups; i++) {
+                stg = &p->stream_groups[i];
                 if (stg->type != AV_STREAM_GROUP_PARAMS_LCEVC)
                     continue;
                 if (stg->id == lcevc_stream_tag)
                     break;
             }
-            if (i == fc->nb_stream_groups)
-                stg = avformat_stream_group_create(fc, AV_STREAM_GROUP_PARAMS_LCEVC, NULL);
-            if (!stg)
-                return AVERROR(ENOMEM);
+            if (i == p->nb_stream_groups) {
+                if (p->nb_stream_groups == MAX_STREAMS_PER_PROGRAM)
+                    return AVERROR(EINVAL);
+                p->nb_stream_groups++;
+            }
 
+            stg = &p->stream_groups[i];
             stg->id = lcevc_stream_tag;
+            stg->type = AV_STREAM_GROUP_PARAMS_LCEVC;
             for (i = 0; i < stg->nb_streams; i++) {
                 if (stg->streams[i]->codecpar->codec_id == AV_CODEC_ID_LCEVC)
                     break;
             }
             if (i == stg->nb_streams) {
-                ret = avformat_stream_group_add_stream(stg, st);
-                av_assert0(ret != AVERROR(EEXIST));
-                if (ret < 0)
-                    return ret;
+                if (stg->nb_streams == MAX_STREAMS_PER_PROGRAM)
+                    return AVERROR(EINVAL);
+                stg->streams[stg->nb_streams++] = st;
             } else
                 stg->streams[i] = st;
 
             av_assert0(i < stg->nb_streams);
-            stg->params.lcevc->lcevc_index = i;
         }
         break;
     case LCEVC_LINKAGE_DESCRIPTOR:
         {
+            struct Program *p = get_program(ts, prg_id);
             int num_lcevc_stream_tags = get8(pp, desc_end);
 
-            if (!get_program(ts, prg_id))
+            if (!p)
                 return 0;
 
             if (st->codecpar->codec_id == AV_CODEC_ID_LCEVC)
                 return AVERROR_INVALIDDATA;
 
             for (int i = 0; i < num_lcevc_stream_tags; i++) {
-                AVStreamGroup *stg = NULL;
+                struct StreamGroup *stg = NULL;
                 int lcevc_stream_tag = get8(pp, desc_end);;
-                int ret, j;
+                int j;
 
-                for (j = 0; j < fc->nb_stream_groups; j++) {
-                    stg = fc->stream_groups[j];
+                for (j = 0; j < p->nb_stream_groups; j++) {
+                    stg = &p->stream_groups[j];
                     if (stg->type != AV_STREAM_GROUP_PARAMS_LCEVC)
                         continue;
                     if (stg->id == lcevc_stream_tag)
                         break;
                 }
-                if (j == fc->nb_stream_groups)
-                    stg = avformat_stream_group_create(fc, AV_STREAM_GROUP_PARAMS_LCEVC, NULL);
-                if (!stg)
-                    return AVERROR(ENOMEM);
+                if (j == p->nb_stream_groups) {
+                    if (p->nb_stream_groups == MAX_STREAMS_PER_PROGRAM)
+                        return AVERROR(EINVAL);
+                    p->nb_stream_groups++;
+                }
 
+                stg = &p->stream_groups[j];
                 stg->id = lcevc_stream_tag;
+                stg->type = AV_STREAM_GROUP_PARAMS_LCEVC;
                 for (j = 0; j < stg->nb_streams; j++) {
                     if (stg->streams[j]->index == st->index)
                         break;
                 }
                 if (j == stg->nb_streams) {
-                    ret = avformat_stream_group_add_stream(stg, st);
-                    av_assert0(ret != AVERROR(EEXIST));
-                    if (ret < 0)
-                        return ret;
+                    if (stg->nb_streams == MAX_STREAMS_PER_PROGRAM)
+                        return AVERROR(EINVAL);
+                    stg->streams[stg->nb_streams++] = st;
                 }
             }
         }
@@ -2284,6 +2366,7 @@ int ff_parse_mpeg2_descriptor(AVFormatContext *fc, AVStream *st, int stream_type
                 sti->need_parsing = AVSTREAM_PARSE_FULL;
                 sti->need_context_update = 1;
             }
+            break;
         }
         if (ext_desc_tag == SUPPLEMENTARY_AUDIO_DESCRIPTOR) {
             int flags;
@@ -2321,22 +2404,14 @@ int ff_parse_mpeg2_descriptor(AVFormatContext *fc, AVStream *st, int stream_type
                 if (language[0])
                     av_dict_set(&st->metadata, "language", language, 0);
             }
+            break;
+        }
+        if (ext_desc_tag == AC4_DESCRIPTOR) {
+            st->codecpar->codec_id = AV_CODEC_ID_AC4;
+            st->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
         }
         break;
     case AC3_DESCRIPTOR:
-        {
-            int component_type_flag = get8(pp, desc_end) & (1 << 7);
-            if (component_type_flag) {
-                int component_type = get8(pp, desc_end);
-                int service_type_mask = 0x38;  // 0b00111000
-                int service_type = ((component_type & service_type_mask) >> 3);
-                if (service_type == 0x02 /* 0b010 */) {
-                    st->disposition |= AV_DISPOSITION_DESCRIPTIONS;
-                    av_log(ts ? ts->stream : fc, AV_LOG_DEBUG, "New track disposition for id %u: %u\n", st->id, st->disposition);
-                }
-            }
-        }
-        break;
     case ENHANCED_AC3_DESCRIPTOR:
         {
             int component_type_flag = get8(pp, desc_end) & (1 << 7);
@@ -2455,6 +2530,36 @@ int ff_parse_mpeg2_descriptor(AVFormatContext *fc, AVStream *st, int stream_type
                    dependency_pid,
                    dovi->dv_bl_signal_compatibility_id,
                    dovi->dv_md_compression);
+
+            /* A Profile 7 dual-track EL stream points at its base layer via
+             * the descriptor's dependency_pid. Record a pending group entry,
+             * it will be resolved once all streams are available. */
+            if (dovi->dv_profile == 7 && dovi->el_present_flag &&
+                !dovi->bl_present_flag && dependency_pid >= 0) {
+                struct Program *p = get_program(ts, prg_id);
+                struct StreamGroup *stg;
+                int gi;
+
+                if (!p)
+                    break;
+
+                for (gi = 0; gi < p->nb_stream_groups; gi++) {
+                    stg = &p->stream_groups[gi];
+                    if (stg->type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION &&
+                        stg->nb_streams && stg->streams[0] == st)
+                        break;
+                }
+                if (gi == p->nb_stream_groups) {
+                    if (p->nb_stream_groups == MAX_STREAMS_PER_PROGRAM)
+                        return AVERROR(EINVAL);
+                    p->nb_stream_groups++;
+                    stg = &p->stream_groups[gi];
+                    stg->type = AV_STREAM_GROUP_PARAMS_DOLBY_VISION;
+                    stg->id = st->id;
+                    stg->streams[stg->nb_streams++] = st;
+                }
+                stg->dep_pid = dependency_pid;
+            }
         }
         break;
     case EXTENSION_DESCRIPTOR: /* descriptor extension */
@@ -2473,7 +2578,8 @@ int ff_parse_mpeg2_descriptor(AVFormatContext *fc, AVStream *st, int stream_type
 }
 
 static AVStream *find_matching_stream(MpegTSContext *ts, int pid, unsigned int programid,
-                                      int stream_identifier, int pmt_stream_idx, struct Program *p)
+                                      int stream_identifier, int pmt_stream_idx,
+                                      const struct ProgramStreams *p)
 {
     AVFormatContext *s = ts->stream;
     AVStream *found = NULL;
@@ -2550,11 +2656,126 @@ static int is_pes_stream(int stream_type, uint32_t prog_reg_desc)
     }
 }
 
+/* UHD Blu-ray titles don't follow the Dolby Vision MPEG-TS spec [1] when
+ * signaling a dual-PID Profile 7 stream. The enhancement-layer PID lacks the
+ * DOVI_video_stream_descriptor, is advertised with stream_type 0x24 (HEVC)
+ * instead of the spec-mandated 0x06, and uses the HDMV registration descriptor
+ * instead of "DOVI". EL always has M2TS_VIDEO_EL_PID (0x1015) PID.
+ * [1] <https://professionalsupport.dolby.com/s/article/How-to-signal-Dolby-Vision-in-MPEG-2-TS>
+ */
+static void detect_bdmv_dovi_group(MpegTSContext *ts, struct Program *prg,
+                                   uint32_t prog_reg_desc)
+{
+    AVStream *bl_st = NULL, *el_st = NULL;
+    struct StreamGroup *grp;
+
+    if (prog_reg_desc != AV_RL32("HDMV"))
+        return;
+
+    if (prg->nb_stream_groups >= MAX_STREAMS_PER_PROGRAM)
+        return;
+
+    for (int i = 0; i < prg->nb_stream_groups; i++) {
+        if (prg->stream_groups[i].type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION)
+            return;
+    }
+
+    for (int j = 0; j < prg->nb_streams; j++) {
+        int idx = prg->streams[j].idx;
+        AVStream *st;
+        if (idx < 0 || idx >= ts->stream->nb_streams)
+            continue;
+        st = ts->stream->streams[idx];
+        if (st->codecpar->codec_id != AV_CODEC_ID_HEVC)
+            continue;
+        if (st->id == M2TS_VIDEO_PID)
+            bl_st = st;
+        else if (st->id == M2TS_VIDEO_EL_PID)
+            el_st = st;
+    }
+
+    if (!bl_st || !el_st)
+        return;
+
+    grp = &prg->stream_groups[prg->nb_stream_groups++];
+    grp->type = AV_STREAM_GROUP_PARAMS_DOLBY_VISION;
+    grp->id = el_st->id;
+    grp->streams[0] = bl_st;
+    grp->streams[1] = el_st;
+    grp->nb_streams = 2;
+}
+
+static void create_stream_groups(MpegTSContext *ts, struct Program *prg)
+{
+    for (int i = 0; i < prg->nb_stream_groups; i++) {
+        struct StreamGroup *grp = &prg->stream_groups[i];
+        AVStreamGroup *stg;
+        int j;
+
+        /* The DOVI descriptor on a Profile 7 EL points at its base layer
+         * via dependency_pid. Resolve the BL now that all streams of the
+         * program have been added. */
+        if (grp->type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION && grp->nb_streams == 1) {
+            for (j = 0; j < prg->nb_streams; j++) {
+                int idx = prg->streams[j].idx;
+                AVStream *cand;
+                if (idx < 0 || idx >= ts->stream->nb_streams)
+                    continue;
+                cand = ts->stream->streams[idx];
+                if (cand == grp->streams[0] || cand->id != grp->dep_pid)
+                    continue;
+                grp->streams[1] = grp->streams[0];
+                grp->streams[0] = cand;
+                grp->nb_streams = 2;
+                break;
+            }
+        }
+
+        if (grp->nb_streams < 2)
+            continue;
+        for (j = 0; j < ts->stream->nb_stream_groups; j++) {
+            stg = ts->stream->stream_groups[j];
+            if (stg->id == grp->id)
+                break;
+        }
+        if (j == ts->stream->nb_stream_groups)
+            stg = avformat_stream_group_create(ts->stream, grp->type, NULL);
+        else
+            continue;
+        if (!stg)
+            continue;
+        stg->id = grp->id;
+        for (int j = 0; j < grp->nb_streams; j++) {
+            int ret = avformat_stream_group_add_stream(stg, grp->streams[j]);
+            if (ret < 0) {
+                ff_remove_stream_group(ts->stream, stg);
+                continue;
+            }
+            switch (grp->type) {
+            case AV_STREAM_GROUP_PARAMS_LCEVC:
+                if (grp->streams[j]->codecpar->codec_id == AV_CODEC_ID_LCEVC)
+                    stg->params.layered_video->el_index = stg->nb_entries - 1;
+                break;
+            case AV_STREAM_GROUP_PARAMS_DOLBY_VISION:
+                if (j == 0) {
+                    stg->params.layered_video->width  = grp->streams[j]->codecpar->width;
+                    stg->params.layered_video->height = grp->streams[j]->codecpar->height;
+                }
+                if (j == grp->nb_streams - 1)
+                    stg->params.layered_video->el_index = stg->nb_entries - 1;
+                break;
+            default:
+                av_unreachable("Invalid group type!");
+            }
+        }
+    }
+}
+
 static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len)
 {
     MpegTSContext *ts = filter->u.section_filter.opaque;
     MpegTSSectionFilter *tssf = &filter->u.section_filter;
-    struct Program old_program;
+    struct ProgramStreams old_program;
     SectionHeader h1, *h = &h1;
     PESContext *pes;
     AVStream *st;
@@ -2590,15 +2811,15 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         return;
 
     prg = get_program(ts, h->id);
-    if (prg)
-        old_program = *prg;
-    else
-        clear_program(&old_program);
-
     if (ts->skip_unknown_pmt && !prg)
         return;
     if (prg && prg->nb_pids && prg->pids[0] != ts->current_pid)
         return;
+    old_program.nb_streams = prg ? prg->nb_streams : 0;
+    if (old_program.nb_streams)
+        memcpy(old_program.streams, prg->streams,
+               old_program.nb_streams * sizeof(*old_program.streams));
+
     if (!ts->skip_clear)
         clear_avprogram(ts, h->id);
     clear_program(prg);
@@ -2767,6 +2988,11 @@ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
         mpegts_open_pcr_filter(ts, pcr_pid);
 
 out:
+    if (prg) {
+        detect_bdmv_dovi_group(ts, prg, prog_reg_desc);
+        create_stream_groups(ts, prg);
+    }
+
     for (i = 0; i < mp4_descr_count; i++)
         av_free(mp4_descr[i].dec_config_descr);
 }
@@ -2808,8 +3034,11 @@ static void pat_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
             break;
         pmt_pid &= 0x1fff;
 
-        if (pmt_pid == ts->current_pid)
-            break;
+        if (pmt_pid <= 0x000F || pmt_pid == 0x1FFF) {
+            av_log(ts->stream, AV_LOG_WARNING,
+                   "Ignoring invalid PAT entry: sid=0x%x pid=0x%x\n", sid, pmt_pid);
+            continue;
+        }
 
         av_log(ts->stream, AV_LOG_TRACE, "sid=0x%x pid=0x%x\n", sid, pmt_pid);
 
@@ -2838,7 +3067,7 @@ static void pat_cb(MpegTSFilter *filter, const uint8_t *section, int section_len
                     clear_program(prg);
                 add_pid_to_program(prg, pmt_pid);
                 if (prg_idx > nb_prg)
-                    FFSWAP(struct Program, ts->prg[nb_prg], ts->prg[prg_idx]);
+                    program_swap(&ts->prg[nb_prg], &ts->prg[prg_idx]);
                 if (prg_idx >= nb_prg)
                     nb_prg++;
             } else
@@ -3476,8 +3705,9 @@ static int mpegts_raw_read_packet(AVFormatContext *s, AVPacket *pkt)
             /* we read the next PCR (XXX: optimize it by using a bigger buffer */
             pos = avio_tell(s->pb);
             for (i = 0; i < MAX_PACKET_READAHEAD; i++) {
-                avio_seek(s->pb, pos + i * ts->raw_packet_size, SEEK_SET);
-                avio_read(s->pb, pcr_buf, 12);
+                if (avio_seek(s->pb, pos + i * ts->raw_packet_size, SEEK_SET) < 0 ||
+                    avio_read(s->pb, pcr_buf, sizeof(pcr_buf)) != sizeof(pcr_buf))
+                    break;
                 if (parse_pcr(&next_pcr_h, &next_pcr_l, pcr_buf) == 0) {
                     /* XXX: not precise enough */
                     ts->pcr_incr =
