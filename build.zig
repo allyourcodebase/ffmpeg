@@ -310,7 +310,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_SIMD_ALIGN_16 = true,
         .HAVE_SIMD_ALIGN_32 = true,
         .HAVE_SIMD_ALIGN_64 = true,
-        .HAVE_MEMORYBARRIER = is_windows,
+        .HAVE_X86_SSE2AVX = have_x86_feat(t, .sse2) and have_x86_feat(t, .avx),
         .HAVE_MM_EMPTY = true,
         .HAVE_RDTSC = is_windows,
         .HAVE_SEM_TIMEDWAIT = !is_darwin and !is_windows,
