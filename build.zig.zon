@@ -20,24 +20,30 @@
         .libmp3lame = .{
             .url = "https://github.com/andrewrk/libmp3lame/archive/b787c670c9b7eb8a2be41f1738b1f0c48d914b3a.tar.gz",
             .hash = "libmp3lame-4.0.0+3.100.0-67wlF2WxEwBsPo-d_UZlHe8sQ5F2A5y2FcmwGuJRRJaj",
+            .lazy = true,
         },
         .libvorbis = .{
             .url = "git+https://codeberg.org/allyourcodebase/libvorbis#ef473a4649ad396e67c47d6c1d4aec42ada84207",
             // https://codeberg.org/allyourcodebase/libvorbis/pulls/1
             .hash = "libvorbis-1.0.0-unreleased+1.3.7-1wt9j7QPAAAlp0nSBt_DvNaQN6WF3-WtKL33L33dy3a5",
+            .lazy = true,
         },
         .libogg = .{
             .url = "git+https://codeberg.org/andrewrk/libogg#dc2171adc48479e0d75b07cbdede35d937640276",
             // https://codeberg.org/allyourcodebase/libogg/pulls/1
             .hash = "libogg-1.0.0-unreleased+1.3.6-0KP-fmoOAABKieJKM8yoQ31Ic5OWGgHbp7ty0gnaZjg_",
+            .lazy = true,
+        },
+        .x264 = .{
+            .url = "git+https://github.com/allyourcodebase/x264?ref=1.0.x#5710fdb27541a8cbf1a609843a6bc7de3ffb0b6d",
+            .hash = "x264-1.0.0+0480cb05-i1Ae8XpBAADh6VVHZUiNS7J2Ko_QVBJbaQ-Mk7Fbr2ny",
+            .lazy = true,
         },
 
-        // This is used to compile some assembly files into object files for x86.
-        // Without this, ffmpeg considers the build "crippled".
         .nasm = .{
             .url = "git+https://github.com/allyourcodebase/nasm?ref=4.0.x#351b5cd4f1b6f10c038bbe458f5ba631c9929123",
             .hash = "nasm-4.0.0+3.2.0-B_Nnpa9WAAA-pVfXRFzxCj0fE4PPH1RA1xpjW0m86Me3",
-            .lazy = true,
+            .lazy = true, // for x86 only
         },
     },
     .paths = .{

@@ -10,27 +10,16 @@ pub fn build(b: *std.Build) void {
     const network = b.option(bool, "network", "Enable networking") orelse false;
     const tls = b.option(Tls, "tls", "Enable tls support using the specified library") orelse .disabled;
 
+    const libmp3lame = b.option(bool, "libmp3lame", "enable MP3 encoding via libmp3lame") orelse true;
+    const libvorbis = b.option(bool, "libvorbis", "enable Vorbis en/decoding via libvorbis") orelse true;
+    const libx264 = b.option(bool, "libx264", "enable H.264 encoding via x264") orelse true;
+
     if (!network and tls != .disabled) std.debug.panic("tls requires network", .{});
 
     const ffmpeg_build = b.createNamespace();
 
-    const zlib_dep = ffmpeg_build.dependency("zlib", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    const lazy_mbedtls_dep = if (tls == .mbedtls) ffmpeg_build.lazyDependency("mbedtls", .{
-        .target = target,
-        .optimize = optimize,
-    }) else null;
-    const libmp3lame_dep = ffmpeg_build.dependency("libmp3lame", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    const libvorbis_dep = ffmpeg_build.dependency("libvorbis", .{
-        .target = target,
-        .optimize = optimize,
-    });
-    const libogg_dep = ffmpeg_build.dependency("libogg", .{
+    // This createNamespace() is a workaround for https://codeberg.org/ziglang/zig/issues/38059
+    const zlib_dep = b.createNamespace().dependency("zlib", .{
         .target = target,
         .optimize = optimize,
     });
@@ -45,10 +34,52 @@ pub fn build(b: *std.Build) void {
         .pic = pic,
     }) });
     lib.root_module.linkLibrary(zlib_dep.artifact("z"));
-    if (lazy_mbedtls_dep) |mbedtls_dep| lib.root_module.linkLibrary(mbedtls_dep.artifact("mbedtls"));
-    lib.root_module.linkLibrary(libmp3lame_dep.artifact("mp3lame"));
-    lib.root_module.linkLibrary(libvorbis_dep.artifact("vorbis"));
-    lib.root_module.linkLibrary(libogg_dep.artifact("ogg"));
+
+    switch (tls) {
+        .disabled, .gnutls, .libtls, .schannel, .securetransport => {},
+        .mbedtls => {
+            if (ffmpeg_build.dependencyStep(&lib.step, "mbedtls", .{
+                .target = target,
+                .optimize = optimize,
+            })) |dep| {
+                lib.root_module.linkLibrary(dep.artifact("mbedtls"));
+            }
+        },
+    }
+
+    if (libmp3lame) {
+        if (ffmpeg_build.dependencyStep(&lib.step, "libmp3lame", .{
+            .target = target,
+            .optimize = optimize,
+        })) |dep| {
+            lib.root_module.linkLibrary(dep.artifact("mp3lame"));
+        }
+    }
+
+    if (libvorbis) {
+        if (ffmpeg_build.dependencyStep(&lib.step, "libvorbis", .{
+            .target = target,
+            .optimize = optimize,
+        })) |dep| {
+            lib.root_module.linkLibrary(dep.artifact("vorbis"));
+        }
+        if (ffmpeg_build.dependencyStep(&lib.step, "libogg", .{
+            .target = target,
+            .optimize = optimize,
+        })) |dep| {
+            lib.root_module.linkLibrary(dep.artifact("ogg"));
+        }
+    }
+
+    if (libx264) {
+        if (b.dependencyStep(&lib.step, "x264", .{
+            .target = target,
+            .optimize = optimize,
+        })) |dep| {
+            lib.root_module.linkLibrary(dependencyCompilation(dep, .{ .name = "x264", .kind = .lib }));
+        }
+    }
+
     lib.root_module.addIncludePath(b.path("."));
     if (is_windows) {
         // Upstream configure's mingw EXTRALIBS.
@@ -576,7 +607,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_LIBDVDREAD = false,
         .CONFIG_LIBRUBBERBAND = false,
         .CONFIG_LIBVIDSTAB = false,
-        .CONFIG_LIBX264 = false,
+        .CONFIG_LIBX264 = libx264,
         .CONFIG_LIBX265 = false,
         .CONFIG_LIBXAVS = false,
         .CONFIG_LIBXAVS2 = false,
@@ -739,7 +770,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_STATIC = true,
         .CONFIG_SWSCALE_ALPHA = true,
         .CONFIG_UNSTABLE = true,
-        .CONFIG_GPL = false,
+        .CONFIG_GPL = true,
         .CONFIG_NONFREE = false,
         .CONFIG_VERSION3 = false,
         .CONFIG_AVDEVICE = true,
@@ -853,7 +884,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_JPEGTABLES = true,
         .CONFIG_LGPLV3 = false,
         .CONFIG_LIBX262 = false,
-        .CONFIG_LIBX264_HDR10 = false,
+        .CONFIG_LIBX264_HDR10 = libx264,
         .CONFIG_LLAUDDSP = true,
         .CONFIG_LLVIDDSP = true,
         .CONFIG_LLVIDENCDSP = true,
@@ -1826,8 +1857,8 @@ pub fn build(b: *std.Build) void {
         .CONFIG_LIBWEBP_ANIM_ENCODER = false,
         .CONFIG_LIBWEBP_ENCODER = false,
         .CONFIG_LIBX262_ENCODER = false,
-        .CONFIG_LIBX264_ENCODER = false,
-        .CONFIG_LIBX264RGB_ENCODER = false,
+        .CONFIG_LIBX264_ENCODER = libx264,
+        .CONFIG_LIBX264RGB_ENCODER = libx264,
         .CONFIG_LIBX265_ENCODER = false,
         .CONFIG_LIBXEVE_ENCODER = false,
         .CONFIG_LIBXAVS_ENCODER = false,
@@ -3324,12 +3355,9 @@ pub fn build(b: *std.Build) void {
         .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_swscale"},
     });
     switch (t.cpu.arch) {
-        .x86_64, .x86 => {
-            // For x86 there is one additional complication which is compiling .asm
-            // files into object files with NASM.
-            const nasm_dep = b.createNamespace().dependency("nasm", .{
-                .optimize = .ReleaseFast,
-            });
+        .x86_64, .x86 => if (b.createNamespace().dependencyStep(&lib.step, "nasm", .{
+            .optimize = .fast,
+        })) |nasm_dep| {
             const nasm_exe = nasm_dep.artifact("nasm");
 
             const nasm_args = nasmArgs(t);
@@ -4707,7 +4735,7 @@ const all_sources = [_][]const u8{
     //"libavcodec/libwebpenc.c",
     //"libavcodec/libwebpenc_animencoder.c",
     //"libavcodec/libwebpenc_common.c",
-    //"libavcodec/libx264.c",
+    "libavcodec/libx264.c",
     //"libavcodec/libx265.c",
     //"libavcodec/libxavs.c",
     //"libavcodec/libxavs2.c",
@@ -7317,4 +7345,57 @@ const all_sources = [_][]const u8{
     "libswscale/x86/yuv2yuvX.asm",
     "libswscale/x86/yuv_2_rgb.asm",
     "libswscale/yuv2rgb.c",
+};
+
+// This function brings https://codeberg.org/ziglang/zig/pulls/38060 to older
+// versions of Zig.
+fn dependencyCompilation(d: *std.Build.Dependency, query: CompilationQuery) *std.Build.Step.Compile {
+    var found: ?*std.Build.Step.Compile = null;
+    var ambiguous = false;
+    for (d.package.install_tls.step.dependencies.items) |dep_step| {
+        const inst = dep_step.cast(std.Build.Step.InstallArtifact) orelse continue;
+        if (query.kind) |kind| {
+            if (inst.artifact.kind != kind) continue;
+        }
+        if (query.name) |name| {
+            if (!std.mem.eql(u8, inst.artifact.name, name)) continue;
+        }
+        if (query.linkage) |linkage| {
+            const artifact_linkage = inst.artifact.linkage orelse continue;
+            if (linkage != artifact_linkage) continue;
+        }
+        if (found == null) {
+            found = inst.artifact;
+        } else {
+            ambiguous = true;
+        }
+    }
+    if (!ambiguous) {
+        if (found) |f| return f;
+    }
+    const graph = d.package.install_tls.step.owner.graph;
+    if (graph.unlazy_deps.count() != 0) {
+        d.package.serializeConfigurationExiting();
+    }
+    for (d.package.install_tls.step.dependencies.items) |dep_step| {
+        const inst = dep_step.cast(std.Build.Step.InstallArtifact) orelse continue;
+        std.log.info("available artifact: {f}", .{@as(CompilationQuery, .{
+            .name = inst.artifact.name,
+            .kind = inst.artifact.kind,
+            .linkage = inst.artifact.linkage,
+        })});
+    }
+    if (ambiguous) std.debug.panic("query matched multiple artifacts: {f}", .{query});
+    std.debug.panic("unable to find artifact based on query: {f}", .{query});
+}
+const CompilationQuery = struct {
+    name: ?[]const u8 = null,
+    kind: ?std.Build.Step.Compile.Kind = null,
+    linkage: ?std.builtin.LinkMode = null,
+
+    pub fn format(cq: CompilationQuery, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (cq.name) |name| try w.print("name={q}", .{name});
+        if (cq.kind) |kind| try w.print(" kind={t}", .{kind});
+        if (cq.linkage) |linkage| try w.print(" linkage={t}", .{linkage});
+    }
 };
