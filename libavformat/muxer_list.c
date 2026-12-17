@@ -1,3 +1,5 @@
+#include "config_components.h"
+
 static const FFOutputFormat * const muxer_list[] = {
 #if CONFIG_A64_MUXER
     &ff_a64_muxer,
