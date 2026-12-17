@@ -26,65 +26,89 @@ pub fn build(b: *std.Build) void {
 
     const omit_frame_pointer = false;
     const pic = true;
-    const lib = b.addLibrary(.{ .name = "ffmpeg", .root_module = b.createModule(.{
+    const module_options: std.Build.Module.CreateOptions = .{
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .omit_frame_pointer = omit_frame_pointer,
         .pic = pic,
-    }) });
-    lib.root_module.linkLibrary(zlib_dep.artifact("z"));
+    };
+    const avcodec = b.addLibrary(.{ .name = "avcodec", .root_module = b.createModule(module_options) });
+    const avfilter = b.addLibrary(.{ .name = "avfilter", .root_module = b.createModule(module_options) });
+    const avformat = b.addLibrary(.{ .name = "avformat", .root_module = b.createModule(module_options) });
+    const avutil = b.addLibrary(.{ .name = "avutil", .root_module = b.createModule(module_options) });
+    const swresample = b.addLibrary(.{ .name = "swresample", .root_module = b.createModule(module_options) });
+    const swscale = b.addLibrary(.{ .name = "swscale", .root_module = b.createModule(module_options) });
+
+    avcodec.root_module.addIncludePath(b.path("."));
+    avfilter.root_module.addIncludePath(b.path("."));
+    avformat.root_module.addIncludePath(b.path("."));
+    avutil.root_module.addIncludePath(b.path("."));
+    swresample.root_module.addIncludePath(b.path("."));
+    swscale.root_module.addIncludePath(b.path("."));
+
+    avcodec.root_module.linkLibrary(swresample);
+    avcodec.root_module.linkLibrary(avutil);
+    avcodec.root_module.linkLibrary(zlib_dep.artifact("z"));
+    avfilter.root_module.linkLibrary(avformat);
+    avfilter.root_module.linkLibrary(swresample);
+    avfilter.root_module.linkLibrary(swscale);
+    avfilter.root_module.linkLibrary(avutil);
+    avformat.root_module.linkLibrary(avcodec);
+    avformat.root_module.linkLibrary(avutil);
+    avformat.root_module.linkLibrary(zlib_dep.artifact("z"));
+    swresample.root_module.linkLibrary(avutil);
+    swscale.root_module.linkLibrary(avutil);
 
     switch (tls) {
         .disabled, .gnutls, .libtls, .schannel, .securetransport => {},
         .mbedtls => {
-            if (ffmpeg_build.dependencyStep(&lib.step, "mbedtls", .{
+            if (ffmpeg_build.dependencyStep(&avformat.step, "mbedtls", .{
                 .target = target,
                 .optimize = optimize,
             })) |dep| {
-                lib.root_module.linkLibrary(dep.artifact("mbedtls"));
+                avformat.root_module.linkLibrary(dep.artifact("mbedtls"));
             }
         },
     }
 
     if (libmp3lame) {
-        if (ffmpeg_build.dependencyStep(&lib.step, "libmp3lame", .{
+        if (ffmpeg_build.dependencyStep(&avcodec.step, "libmp3lame", .{
             .target = target,
             .optimize = optimize,
         })) |dep| {
-            lib.root_module.linkLibrary(dep.artifact("mp3lame"));
+            avcodec.root_module.linkLibrary(dep.artifact("mp3lame"));
         }
     }
 
     if (libvorbis) {
-        if (ffmpeg_build.dependencyStep(&lib.step, "libvorbis", .{
+        if (ffmpeg_build.dependencyStep(&avcodec.step, "libvorbis", .{
             .target = target,
             .optimize = optimize,
         })) |dep| {
-            lib.root_module.linkLibrary(dep.artifact("vorbis"));
+            avcodec.root_module.linkLibrary(dep.artifact("vorbis"));
         }
-        if (ffmpeg_build.dependencyStep(&lib.step, "libogg", .{
+        if (ffmpeg_build.dependencyStep(&avcodec.step, "libogg", .{
             .target = target,
             .optimize = optimize,
         })) |dep| {
-            lib.root_module.linkLibrary(dep.artifact("ogg"));
+            avcodec.root_module.linkLibrary(dep.artifact("ogg"));
         }
     }
 
     if (libx264) {
-        if (b.dependencyStep(&lib.step, "x264", .{
+        if (b.dependencyStep(&avcodec.step, "x264", .{
             .target = target,
             .optimize = optimize,
         })) |dep| {
-            lib.root_module.linkLibrary(dependencyCompilation(dep, .{ .name = "x264", .kind = .lib }));
+            avcodec.root_module.linkLibrary(dependencyCompilation(dep, .{ .name = "x264", .kind = .lib }));
         }
     }
 
-    lib.root_module.addIncludePath(b.path("."));
     if (is_windows) {
         // Upstream configure's mingw EXTRALIBS.
-        lib.root_module.linkSystemLibrary("ws2_32", .{});
-        lib.root_module.linkSystemLibrary("bcrypt", .{});
+        avformat.root_module.linkSystemLibrary("ws2_32", .{});
+        avutil.root_module.linkSystemLibrary("bcrypt", .{});
     }
 
     const avconfig_h = b.addConfigHeader(.{
@@ -94,7 +118,12 @@ pub fn build(b: *std.Build) void {
         .AV_HAVE_BIGENDIAN = t.cpu.arch.endian() == .big,
         .AV_HAVE_FAST_UNALIGNED = fastUnalignedLoads(t),
     });
-    lib.root_module.addConfigHeader(avconfig_h);
+    avcodec.root_module.addConfigHeader(avconfig_h);
+    avfilter.root_module.addConfigHeader(avconfig_h);
+    avformat.root_module.addConfigHeader(avconfig_h);
+    avutil.root_module.addConfigHeader(avconfig_h);
+    swresample.root_module.addConfigHeader(avconfig_h);
+    swscale.root_module.addConfigHeader(avconfig_h);
 
     const common_config = .{
         .ARCH_AARCH64 = t.cpu.arch.isAarch64(),
@@ -974,7 +1003,12 @@ pub fn build(b: *std.Build) void {
         else => {},
     }
     config_h.addValues(common_config);
-    lib.root_module.addConfigHeader(config_h);
+    avcodec.root_module.addConfigHeader(config_h);
+    avfilter.root_module.addConfigHeader(config_h);
+    avformat.root_module.addConfigHeader(config_h);
+    avutil.root_module.addConfigHeader(config_h);
+    swresample.root_module.addConfigHeader(config_h);
+    swscale.root_module.addConfigHeader(config_h);
 
     const config_components_values = .{
         .CONFIG_AAC_ADTSTOASC_BSF = true,
@@ -3321,83 +3355,181 @@ pub fn build(b: *std.Build) void {
         .include_path = "config_components.h",
         .include_guard = "FFMPEG_CONFIG_COMPONENTS_H",
     }, config_components_values);
-    lib.root_module.addConfigHeader(config_components_h);
+    avcodec.root_module.addConfigHeader(config_components_h);
+    avfilter.root_module.addConfigHeader(config_components_h);
+    avformat.root_module.addConfigHeader(config_components_h);
+    avutil.root_module.addConfigHeader(config_components_h);
+    swresample.root_module.addConfigHeader(config_components_h);
+    swscale.root_module.addConfigHeader(config_components_h);
 
     const config_components_asm = b.addConfigHeader(.{
         .style = .nasm,
         .include_path = "config_components.asm",
     }, config_components_values);
 
-    const sources = categorizeSources(b.allocator, t, network, tls);
+    avcodec.root_module.addCMacro("BUILDING_avcodec", "1");
+    avfilter.root_module.addCMacro("BUILDING_avfilter", "1");
+    avformat.root_module.addCMacro("BUILDING_avformat", "1");
+    avutil.root_module.addCMacro("BUILDING_avutil", "1");
+    swresample.root_module.addCMacro("BUILDING_swresample", "1");
+    swscale.root_module.addCMacro("BUILDING_swscale", "1");
 
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.avcodec,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_avcodec"},
-    });
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.avutil,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_avutil"},
-    });
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.avformat,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_avformat"},
-    });
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.avfilter,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_avfilter"},
-    });
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.swresample,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_swresample"},
-    });
-    lib.root_module.addCSourceFiles(.{
-        .files = sources.swscale,
-        .flags = ffmpeg_cflags ++ [_][]const u8{"-DBUILDING_swscale"},
-    });
-    switch (t.cpu.arch) {
-        .x86_64, .x86 => if (b.createNamespace().dependencyStep(&lib.step, "nasm", .{
-            .optimize = .fast,
-        })) |nasm_dep| {
-            const nasm_exe = nasm_dep.artifact("nasm");
+    for (all_sources) |prefixed_path| {
+        const path = stripTargetPrefix(t, network, prefixed_path) orelse continue;
+        const slash = std.mem.indexOfScalar(u8, path, '/').?;
+        const library = path[0..slash];
+        if (std.mem.eql(u8, library, "libavdevice")) continue;
+        const sub_path = path[slash + 1 ..];
 
-            const nasm_args = nasmArgs(t);
-
-            for (all_sources) |prefixed_path| {
-                const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
-                if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
-
-                const output_basename = basenameNewExtension(b, input_file, ".o");
-                const nasm_run = b.addRunArtifact(nasm_exe);
-
-                nasm_run.addArgs(nasm_args);
-
-                // nasm requires a trailing slash on include directories
-                nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
-                nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
-                nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
-
-                nasm_run.addArgs(&.{"--include"});
-                nasm_run.addFileArg(config_asm.getOutputFile());
-
-                nasm_run.addArgs(&.{"-o"});
-                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
-
-                nasm_run.addFileArg(b.path(input_file));
+        // Skip files from wrong targets.
+        if (std.mem.startsWith(u8, sub_path, "tls_")) {
+            if (!std.mem.startsWith(u8, sub_path["tls_".len..], @tagName(tls))) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "aarch64/")) {
+            if (!t.cpu.arch.isAarch64()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "alpha/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "arm/")) {
+            if (!t.cpu.arch.isArm()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "alpha/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "avr32/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "bfin/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "cuda/")) {
+            continue;
+        } else if (isComponentSubdir(sub_path)) {
+            // This is a component subdirectory, not a target one.
+        } else if (std.mem.startsWith(u8, sub_path, "loongarch/")) {
+            switch (t.cpu.arch) {
+                .loongarch32, .loongarch64 => {},
+                else => continue,
             }
-        },
-        else => {},
+        } else if (std.mem.startsWith(u8, sub_path, "wasm/")) {
+            switch (t.cpu.arch) {
+                .wasm32, .wasm64 => {},
+                else => continue,
+            }
+        } else if (std.mem.startsWith(u8, sub_path, "metal/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "mips/")) {
+            if (!t.cpu.arch.isMips()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "neon/")) {
+            switch (t.cpu.arch) {
+                .arm, .armeb => {
+                    if (!std.Target.arm.featureSetHas(t.cpu.features, .neon))
+                        continue;
+                },
+                .aarch64, .aarch64_be => {
+                    if (!std.Target.aarch64.featureSetHas(t.cpu.features, .neon))
+                        continue;
+                },
+                else => continue,
+            }
+        } else if (std.mem.startsWith(u8, sub_path, "opencl/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "ppc/")) {
+            if (!t.cpu.arch.isPowerpc()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "riscv/")) {
+            if (!t.cpu.arch.isRiscv()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "sh4/")) {
+            continue;
+        } else if (std.mem.startsWith(u8, sub_path, "sparc/")) {
+            if (!t.cpu.arch.isSparc()) continue;
+        } else if (std.mem.startsWith(u8, sub_path, "x86/")) {
+            if (!t.cpu.arch.isX86()) continue;
+            // These are handled separately because they are passed through nasm.
+            if (std.mem.endsWith(u8, sub_path, ".asm")) continue;
+        } else if (std.mem.indexOfScalar(u8, sub_path, '/') != null) {
+            std.debug.panic("unrecognized subdirectory in path '{s}'", .{path});
+        }
+
+        const lib = if (std.mem.startsWith(u8, path, "libavcodec/"))
+            avcodec
+        else if (std.mem.startsWith(u8, path, "libavfilter/"))
+            avfilter
+        else if (std.mem.startsWith(u8, path, "libavformat/"))
+            avformat
+        else if (std.mem.startsWith(u8, path, "libavutil/"))
+            avutil
+        else if (std.mem.startsWith(u8, path, "libswresample/"))
+            swresample
+        else if (std.mem.startsWith(u8, path, "libswscale/"))
+            swscale
+        else
+            std.debug.panic("source file '{s}' is not prefixed with any FFmpeg library name", .{path});
+        lib.root_module.addCSourceFile(.{
+            .file = b.path(path),
+            .flags = ffmpeg_cflags,
+        });
     }
 
-    b.installArtifact(lib);
-    lib.installConfigHeader(avconfig_h);
-    for (headers) |h| lib.installHeader(b.path(h), h);
+    const lazy_nasm_dep = if (t.cpu.arch.isX86()) b.createNamespace().lazyDependency("nasm", .{ .optimize = .fast }) else null;
+    if (lazy_nasm_dep) |nasm_dep| {
+        const nasm_exe = nasm_dep.artifact("nasm");
+        const nasm_args = nasmArgs(t);
+        for (all_sources) |prefixed_path| {
+            const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
+            if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
+            const lib = if (std.mem.startsWith(u8, input_file, "libavcodec/"))
+                avcodec
+            else if (std.mem.startsWith(u8, input_file, "libavfilter/"))
+                avfilter
+            else if (std.mem.startsWith(u8, input_file, "libavutil/"))
+                avutil
+            else if (std.mem.startsWith(u8, input_file, "libswresample/"))
+                swresample
+            else if (std.mem.startsWith(u8, input_file, "libswscale/"))
+                swscale
+            else
+                continue;
+            const output_basename = basenameNewExtension(b, input_file, ".o");
+            const nasm_run = b.addRunArtifact(nasm_exe);
+
+            nasm_run.addArgs(nasm_args);
+
+            // nasm requires a trailing slash on include directories
+            nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
+            nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
+            nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
+
+            nasm_run.addArgs(&.{"--include"});
+            nasm_run.addFileArg(config_asm.getOutputFile());
+
+            nasm_run.addArgs(&.{"-o"});
+            lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+
+            nasm_run.addFileArg(b.path(input_file));
+        }
+    }
+
+    avutil.installConfigHeader(avconfig_h);
+    for (avcodec_headers) |h| avcodec.installHeader(b.path(h), h);
+    for (avdevice_headers) |h| avformat.installHeader(b.path(h), h);
+    for (avfilter_headers) |h| avfilter.installHeader(b.path(h), h);
+    for (avformat_headers) |h| avformat.installHeader(b.path(h), h);
+    for (avutil_headers) |h| avutil.installHeader(b.path(h), h);
+    for (swresample_headers) |h| swresample.installHeader(b.path(h), h);
+    for (swscale_headers) |h| swscale.installHeader(b.path(h), h);
+    avcodec.installLibraryHeaders(avutil);
+    avformat.installLibraryHeaders(avcodec);
+    avfilter.installLibraryHeaders(avutil);
+    swresample.installLibraryHeaders(avutil);
+    swscale.installLibraryHeaders(avutil);
+
+    b.installArtifact(avcodec);
+    b.installArtifact(avfilter);
+    b.installArtifact(avformat);
+    b.installArtifact(avutil);
+    b.installArtifact(swresample);
+    b.installArtifact(swscale);
 
     const bindings = b.addModule("av", .{
         .root_source_file = b.path("av.zig"),
         .target = target,
         .optimize = optimize,
     });
-    bindings.linkLibrary(lib);
+    bindings.linkLibrary(avfilter);
 
     const show_metadata_c = b.addExecutable(.{
         .name = "show_metadata_c",
@@ -3409,7 +3541,7 @@ pub fn build(b: *std.Build) void {
     show_metadata_c.root_module.addCSourceFiles(.{
         .files = &.{"doc/examples/show_metadata.c"},
     });
-    show_metadata_c.root_module.linkLibrary(lib);
+    show_metadata_c.root_module.linkLibrary(avformat);
     b.installArtifact(show_metadata_c);
 
     const show_metadata_zig = b.addExecutable(.{
@@ -3543,115 +3675,6 @@ const Tls = enum {
     securetransport,
 };
 
-const CategorizedSources = struct {
-    avcodec: []const []const u8,
-    avdevice: []const []const u8,
-    avfilter: []const []const u8,
-    avformat: []const []const u8,
-    avutil: []const []const u8,
-    swresample: []const []const u8,
-    swscale: []const []const u8,
-};
-
-/// For x86, files ending in .asm are omitted.
-fn categorizeSources(ally: std.mem.Allocator, target: std.Target, network: bool, tls: Tls) CategorizedSources {
-    const field_names = @typeInfo(CategorizedSources).@"struct".field_names;
-
-    var libs: [field_names.len]struct {
-        prefix: []const u8,
-        list: std.ArrayList([]const u8) = .empty,
-    } = undefined;
-
-    inline for (field_names, 0..) |field_name, i| {
-        libs[i] = .{ .prefix = "lib" ++ field_name ++ "/" };
-    }
-    for (all_sources) |prefixed_path| {
-        const path = stripTargetPrefix(target, network, prefixed_path) orelse continue;
-
-        const lib = for (&libs) |*lib| {
-            if (std.mem.startsWith(u8, path, lib.prefix))
-                break lib;
-        } else {
-            std.debug.panic("source file '{s}' is not prefixed with any ffmpeg library name", .{
-                path,
-            });
-        };
-
-        const sub_path = path[lib.prefix.len..];
-
-        // Skip files from wrong targets.
-        if (std.mem.startsWith(u8, sub_path, "tls_")) {
-            if (!std.mem.startsWith(u8, sub_path["tls_".len..], @tagName(tls))) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "aarch64/")) {
-            if (!target.cpu.arch.isAarch64()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "alpha/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "arm/")) {
-            if (!target.cpu.arch.isArm()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "alpha/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "avr32/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "bfin/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "cuda/")) {
-            continue;
-        } else if (isComponentSubdir(sub_path)) {
-            // This is a component subdirectory, not a target one.
-        } else if (std.mem.startsWith(u8, sub_path, "loongarch/")) {
-            switch (target.cpu.arch) {
-                .loongarch32, .loongarch64 => {},
-                else => continue,
-            }
-        } else if (std.mem.startsWith(u8, sub_path, "wasm/")) {
-            switch (target.cpu.arch) {
-                .wasm32, .wasm64 => {},
-                else => continue,
-            }
-        } else if (std.mem.startsWith(u8, sub_path, "metal/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "mips/")) {
-            if (!target.cpu.arch.isMips()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "neon/")) {
-            switch (target.cpu.arch) {
-                .arm, .armeb => {
-                    if (!std.Target.arm.featureSetHas(target.cpu.features, .neon))
-                        continue;
-                },
-                .aarch64, .aarch64_be => {
-                    if (!std.Target.aarch64.featureSetHas(target.cpu.features, .neon))
-                        continue;
-                },
-                else => continue,
-            }
-        } else if (std.mem.startsWith(u8, sub_path, "opencl/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "ppc/")) {
-            if (!target.cpu.arch.isPowerpc()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "riscv/")) {
-            if (!target.cpu.arch.isRiscv()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "sh4/")) {
-            continue;
-        } else if (std.mem.startsWith(u8, sub_path, "sparc/")) {
-            if (!target.cpu.arch.isSparc()) continue;
-        } else if (std.mem.startsWith(u8, sub_path, "x86/")) {
-            if (!target.cpu.arch.isX86()) continue;
-            // These are handled separately because they are passed through nasm.
-            if (std.mem.endsWith(u8, sub_path, ".asm")) continue;
-        } else if (std.mem.indexOfScalar(u8, sub_path, '/') != null) {
-            std.debug.panic("unrecognized subdirectory in path '{s}'", .{path});
-        }
-
-        lib.list.append(ally, path) catch @panic("OOM");
-    }
-
-    var result: CategorizedSources = undefined;
-    inline for (field_names, 0..) |field_name, i| {
-        @field(result, field_name) = libs[i].list.items;
-    }
-    return result;
-}
-
 const component_subdirs = [_][]const u8{
     "dnn/", "bsf/", "vvc/", "aac/", "hevc/", "opus/", "vulkan/",
 };
@@ -3664,7 +3687,7 @@ fn isComponentSubdir(sub_path: []const u8) bool {
     return false;
 }
 
-const headers = [_][]const u8{
+const avcodec_headers = [_][]const u8{
     "libavcodec/ac3_parser.h",
     "libavcodec/adts_parser.h",
     "libavcodec/avcodec.h",
@@ -3690,18 +3713,30 @@ const headers = [_][]const u8{
     "libavcodec/version_major.h",
     "libavcodec/videotoolbox.h",
     "libavcodec/vorbis_parser.h",
+};
+
+const avdevice_headers = [_][]const u8{
     "libavdevice/avdevice.h",
     "libavdevice/version.h",
     "libavdevice/version_major.h",
+};
+
+const avfilter_headers = [_][]const u8{
     "libavfilter/avfilter.h",
     "libavfilter/buffersink.h",
     "libavfilter/buffersrc.h",
     "libavfilter/version.h",
     "libavfilter/version_major.h",
+};
+
+const avformat_headers = [_][]const u8{
     "libavformat/avformat.h",
     "libavformat/avio.h",
     "libavformat/version.h",
     "libavformat/version_major.h",
+};
+
+const avutil_headers = [_][]const u8{
     "libavutil/adler32.h",
     "libavutil/aes.h",
     "libavutil/aes_ctr.h",
@@ -3805,9 +3840,15 @@ const headers = [_][]const u8{
     "libavutil/video_enc_params.h",
     "libavutil/video_hint.h",
     "libavutil/xtea.h",
+};
+
+const swresample_headers = [_][]const u8{
     "libswresample/swresample.h",
     "libswresample/version.h",
     "libswresample/version_major.h",
+};
+
+const swscale_headers = [_][]const u8{
     "libswscale/swscale.h",
     "libswscale/version.h",
     "libswscale/version_major.h",
