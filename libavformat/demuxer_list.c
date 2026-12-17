@@ -1,3 +1,5 @@
+#include "config_components.h"
+
 static const FFInputFormat * const demuxer_list[] = {
 #if CONFIG_AA_DEMUXER
     &ff_aa_demuxer,

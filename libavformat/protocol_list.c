@@ -1,3 +1,5 @@
+#include "config_components.h"
+
 static const URLProtocol * const url_protocols[] = {
 #if CONFIG_ASYNC_PROTOCOL
     &ff_async_protocol,
