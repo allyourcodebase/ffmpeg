@@ -34,8 +34,8 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
         .optimize = optimize,
     });
 
-    // If you just want to link ffmpeg:
-    exe.linkLibrary(ffmpeg_dep.artifact("ffmpeg"));
+    // Link the FFmpeg components your code uses:
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("avformat"));
 
     // If you want zig bindings with `@import("ffmpeg")`:
     exe.root_module.addImport("ffmpeg", ffmpeg_dep.module("av"));
@@ -44,8 +44,7 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
 
 ## Differences from Upstream
 
-* Only a single static library is produced. There is no option to create a
-  dynamic library.
+* There is no option to create a dynamic library.
 * The ffmpeg command line tool is not provided. Perhaps this could be added if
   desired.
 * Documentation, tests, and tools are not provided.
