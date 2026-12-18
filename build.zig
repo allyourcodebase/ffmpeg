@@ -16,10 +16,7 @@ pub fn build(b: *std.Build) void {
 
     if (!network and tls != .disabled) std.debug.panic("tls requires network", .{});
 
-    const ffmpeg_build = b.createNamespace();
-
-    // This createNamespace() is a workaround for https://codeberg.org/ziglang/zig/issues/38059
-    const zlib_dep = b.createNamespace().dependency("zlib", .{
+    const zlib_dep = b.dependency("zlib", .{
         .target = target,
         .optimize = optimize,
     });
@@ -63,46 +60,41 @@ pub fn build(b: *std.Build) void {
     switch (tls) {
         .disabled, .gnutls, .libtls, .schannel, .securetransport => {},
         .mbedtls => {
-            if (ffmpeg_build.dependencyStep(&avformat.step, "mbedtls", .{
+            const dep = b.dependency("mbedtls", .{
                 .target = target,
                 .optimize = optimize,
-            })) |dep| {
-                avformat.root_module.linkLibrary(dep.artifact("mbedtls"));
-            }
+            });
+            avformat.root_module.linkLibrary(dep.artifact("mbedtls"));
         },
     }
 
     if (libmp3lame) {
-        if (ffmpeg_build.dependencyStep(&avcodec.step, "libmp3lame", .{
+        const dep = b.dependency("libmp3lame", .{
             .target = target,
             .optimize = optimize,
-        })) |dep| {
-            avcodec.root_module.linkLibrary(dep.artifact("mp3lame"));
-        }
+        });
+        avcodec.root_module.linkLibrary(dep.artifact("mp3lame"));
     }
 
     if (libvorbis) {
-        if (ffmpeg_build.dependencyStep(&avcodec.step, "libvorbis", .{
+        const libvorbis_dep = b.dependency("libvorbis", .{
             .target = target,
             .optimize = optimize,
-        })) |dep| {
-            avcodec.root_module.linkLibrary(dep.artifact("vorbis"));
-        }
-        if (ffmpeg_build.dependencyStep(&avcodec.step, "libogg", .{
+        });
+        avcodec.root_module.linkLibrary(libvorbis_dep.artifact("vorbis"));
+        const libogg_dep = b.dependency("libogg", .{
             .target = target,
             .optimize = optimize,
-        })) |dep| {
-            avcodec.root_module.linkLibrary(dep.artifact("ogg"));
-        }
+        });
+        avcodec.root_module.linkLibrary(libogg_dep.artifact("ogg"));
     }
 
     if (libx264) {
-        if (b.dependencyStep(&avcodec.step, "x264", .{
+        const dep = b.dependency("x264", .{
             .target = target,
             .optimize = optimize,
-        })) |dep| {
-            avcodec.root_module.linkLibrary(dependencyCompilation(dep, .{ .name = "x264", .kind = .lib }));
-        }
+        });
+        avcodec.root_module.linkLibrary(dependencyCompilation(dep, .{ .name = "x264", .kind = .lib }));
     }
 
     if (is_windows) {
@@ -161,7 +153,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE = have_arm_feat(t, .v5te),
         .HAVE_ARMV6 = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2 = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8 = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARMV8 = have_arm_feat(t, .has_v8) or have_aarch64_feat(t, .v8_1a),
         .HAVE_ARM_AES = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
@@ -211,7 +203,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_I686 = have_x86_feat(t, .cmov) and
             have_x86_feat(t, .cx8) and
             have_x86_feat(t, .vzeroupper) and
-            have_x86_feat(t, .@"387"),
+            have_x86_feat(t, .x87),
         .HAVE_MIPSFPU = haveMipsHardFloat(t),
         .HAVE_MIPS32R2 = have_mips_feat(t, .mips32r2),
         .HAVE_MIPS32R5 = have_mips_feat(t, .mips32r5),
@@ -230,7 +222,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE_EXTERNAL = have_arm_feat(t, .v5te),
         .HAVE_ARMV6_EXTERNAL = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2_EXTERNAL = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8_EXTERNAL = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARMV8_EXTERNAL = have_arm_feat(t, .has_v8) or have_aarch64_feat(t, .v8_1a),
         .HAVE_ARM_AES_EXTERNAL = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC_EXTERNAL = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD_EXTERNAL = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
@@ -280,7 +272,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_I686_EXTERNAL = have_x86_feat(t, .cmov) and
             have_x86_feat(t, .cx8) and
             have_x86_feat(t, .vzeroupper) and
-            have_x86_feat(t, .@"387"),
+            have_x86_feat(t, .x87),
         .HAVE_MIPSFPU_EXTERNAL = haveMipsHardFloat(t),
         .HAVE_MIPS32R2_EXTERNAL = have_mips_feat(t, .mips32r2),
         .HAVE_MIPS32R5_EXTERNAL = have_mips_feat(t, .mips32r5),
@@ -299,7 +291,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE_INLINE = have_arm_feat(t, .v5te),
         .HAVE_ARMV6_INLINE = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2_INLINE = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8_INLINE = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARMV8_INLINE = have_arm_feat(t, .has_v8) or have_aarch64_feat(t, .v8_1a),
         .HAVE_ARM_AES_INLINE = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC_INLINE = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD_INLINE = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
@@ -349,7 +341,7 @@ pub fn build(b: *std.Build) void {
         .HAVE_I686_INLINE = have_x86_feat(t, .cmov) and
             have_x86_feat(t, .cx8) and
             have_x86_feat(t, .vzeroupper) and
-            have_x86_feat(t, .@"387"),
+            have_x86_feat(t, .x87),
         .HAVE_MIPSFPU_INLINE = haveMipsHardFloat(t),
         .HAVE_MIPS32R2_INLINE = have_mips_feat(t, .mips32r2),
         .HAVE_MIPS32R5_INLINE = have_mips_feat(t, .mips32r5),
@@ -3474,42 +3466,41 @@ pub fn build(b: *std.Build) void {
         swresample.step.dependOn(nasm_step);
         swscale.step.dependOn(nasm_step);
 
-        if (b.createNamespace().dependencyStep(nasm_step, "nasm", .{ .optimize = .fast })) |nasm_dep| {
-            const nasm_exe = nasm_dep.artifact("nasm");
-            const nasm_args = nasmArgs(t);
-            for (all_sources) |prefixed_path| {
-                const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
-                if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
-                const lib = if (std.mem.startsWith(u8, input_file, "libavcodec/"))
-                    avcodec
-                else if (std.mem.startsWith(u8, input_file, "libavfilter/"))
-                    avfilter
-                else if (std.mem.startsWith(u8, input_file, "libavutil/"))
-                    avutil
-                else if (std.mem.startsWith(u8, input_file, "libswresample/"))
-                    swresample
-                else if (std.mem.startsWith(u8, input_file, "libswscale/"))
-                    swscale
-                else
-                    continue;
-                const output_basename = basenameNewExtension(b, input_file, ".o");
-                const nasm_run = b.addRunArtifact(nasm_exe);
+        const nasm_dep = b.dependency("nasm", .{ .optimize = .fast });
+        const nasm_exe = nasm_dep.artifact("nasm");
+        const nasm_args = nasmArgs(t);
+        for (all_sources) |prefixed_path| {
+            const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
+            if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
+            const lib = if (std.mem.startsWith(u8, input_file, "libavcodec/"))
+                avcodec
+            else if (std.mem.startsWith(u8, input_file, "libavfilter/"))
+                avfilter
+            else if (std.mem.startsWith(u8, input_file, "libavutil/"))
+                avutil
+            else if (std.mem.startsWith(u8, input_file, "libswresample/"))
+                swresample
+            else if (std.mem.startsWith(u8, input_file, "libswscale/"))
+                swscale
+            else
+                continue;
+            const output_basename = basenameNewExtension(b, input_file, ".o");
+            const nasm_run = b.addRunArtifact(nasm_exe);
 
-                nasm_run.addArgs(nasm_args);
+            nasm_run.addArgs(nasm_args);
 
-                // nasm requires a trailing slash on include directories
-                nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
-                nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
-                nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
+            // nasm requires a trailing slash on include directories
+            nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
+            nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
+            nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
 
-                nasm_run.addArgs(&.{"--include"});
-                nasm_run.addFileArg(config_asm.getOutputFile());
+            nasm_run.addArgs(&.{"--include"});
+            nasm_run.addFileArg(config_asm.getOutputFile());
 
-                nasm_run.addArgs(&.{"-o"});
-                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+            nasm_run.addArgs(&.{"-o"});
+            lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
 
-                nasm_run.addFileArg(b.path(input_file));
-            }
+            nasm_run.addFileArg(b.path(input_file));
         }
     }
 
@@ -3959,7 +3950,7 @@ fn haveMipsHardFloat(t: std.Target) bool {
     if (!t.cpu.arch.isMips()) return false;
     return switch (t.abi.float()) {
         .soft => false,
-        .hard32, .hard64 => true,
+        .hard => true,
     };
 }
 
@@ -7407,7 +7398,7 @@ const all_sources = [_][]const u8{
 fn dependencyCompilation(d: *std.Build.Dependency, query: CompilationQuery) *std.Build.Step.Compile {
     var found: ?*std.Build.Step.Compile = null;
     var ambiguous = false;
-    for (d.package.install_tls.step.dependencies.items) |dep_step| {
+    for (d.builder.install_tls.step.dependencies.items) |dep_step| {
         const inst = dep_step.cast(std.Build.Step.InstallArtifact) orelse continue;
         if (query.kind) |kind| {
             if (inst.artifact.kind != kind) continue;
@@ -7428,11 +7419,11 @@ fn dependencyCompilation(d: *std.Build.Dependency, query: CompilationQuery) *std
     if (!ambiguous) {
         if (found) |f| return f;
     }
-    const graph = d.package.install_tls.step.owner.graph;
-    if (graph.unlazy_deps.count() != 0) {
-        d.package.serializeConfigurationExiting();
+    const graph = d.builder.install_tls.step.owner.graph;
+    if (graph.needed_lazy_dependencies.count() != 0) {
+        d.builder.serializeConfigurationExiting();
     }
-    for (d.package.install_tls.step.dependencies.items) |dep_step| {
+    for (d.builder.install_tls.step.dependencies.items) |dep_step| {
         const inst = dep_step.cast(std.Build.Step.InstallArtifact) orelse continue;
         std.log.info("available artifact: {f}", .{@as(CompilationQuery, .{
             .name = inst.artifact.name,
