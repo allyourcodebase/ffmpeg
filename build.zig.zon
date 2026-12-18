@@ -35,8 +35,8 @@
             .lazy = true,
         },
         .x264 = .{
-            .url = "git+https://github.com/allyourcodebase/x264?ref=1.0.x#5710fdb27541a8cbf1a609843a6bc7de3ffb0b6d",
-            .hash = "x264-1.0.0+0480cb05-i1Ae8XpBAADh6VVHZUiNS7J2Ko_QVBJbaQ-Mk7Fbr2ny",
+            .url = "git+https://github.com/allyourcodebase/x264?ref=1.0.x#3d3e14199f812683a36beab9ccfba133e0e88a42",
+            .hash = "x264-1.0.1+0480cb05-i1Ae8X1QAACTmsFb0Yn-x5tNlgEBE6qkElGbiFLh2Ht0",
             .lazy = true,
         },
 
