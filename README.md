@@ -62,6 +62,7 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
 * [x] libmp3lame
 * [x] libvorbis
 * [x] libogg
+* [x] libx264
 
 More can be added as desired.
 
