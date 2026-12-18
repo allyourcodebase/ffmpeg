@@ -1,3 +1,4 @@
+#include "config_components.h"
 static const FFCodec * const codec_list[] = {
     &ff_a64multi_encoder,
     &ff_a64multi5_encoder,
@@ -188,6 +189,12 @@ static const FFCodec * const codec_list[] = {
 #endif
 #if CONFIG_VP8_V4L2M2M_ENCODER
     &ff_vp8_v4l2m2m_encoder,
+#endif
+#if CONFIG_LIBX264_ENCODER
+    &ff_libx264_encoder,
+#endif
+#if CONFIG_LIBX264RGB_ENCODER
+    &ff_libx264rgb_encoder,
 #endif
     &ff_vnull_encoder,
     &ff_anull_encoder,
