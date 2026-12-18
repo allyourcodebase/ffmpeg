@@ -5215,7 +5215,7 @@ const all_sources = [_][]const u8{
     "libavcodec/riscv/bswapdsp_rvb.S",
     "libavcodec/riscv/bswapdsp_rvv.S",
     "libavcodec/riscv/bswapdsp_rvvb.S",
-    "libavcodec/riscv/cpu_common.c",
+    // "libavcodec/riscv/cpu_common.c", redundant with libavutil
     "libavcodec/riscv/exrdsp_init.c",
     "libavcodec/riscv/exrdsp_rvv.S",
     "libavcodec/riscv/fdctdsp_init.c",
@@ -5617,7 +5617,7 @@ const all_sources = [_][]const u8{
     "libavcodec/x86/diracdsp_init.c",
     "libavcodec/x86/dnxhdenc.asm",
     "libavcodec/x86/dnxhdenc_init.c",
-    "libavcodec/x86/emms.asm",
+    //"libavcodec/x86/emms.asm", redundant with libavutil
     "libavcodec/x86/exrdsp.asm",
     "libavcodec/x86/exrdsp_init.c",
     "libavcodec/x86/fdct.c",
@@ -5842,7 +5842,7 @@ const all_sources = [_][]const u8{
     "libavdevice/pulse_audio_dec.c",
     "libavdevice/pulse_audio_enc.c",
     // "libavdevice/reverse.c", redundant with libavutil
-    "libavdevice/riscv/cpu_common.c",
+    // "libavdevice/riscv/cpu_common.c", redundant with libavutil
     "libavdevice/sndio.c",
     "libavdevice/sndio_dec.c",
     "libavdevice/sndio_enc.c",
@@ -6030,7 +6030,7 @@ const all_sources = [_][]const u8{
     //"libavfilter/file_open.c", redundant with libavutil
     //"libavfilter/filter_list.c",
     "libavfilter/formats.c",
-    "libavfilter/framepool.c",
+    //"libavfilter/framepool.c", redundant with libavutil
     "libavfilter/framequeue.c",
     "libavfilter/framesync.c",
     "libavfilter/generate_wave_table.c",
@@ -6050,7 +6050,7 @@ const all_sources = [_][]const u8{
     //"libavfilter/qsvvpp.c",
     "libavfilter/riscv/af_afir_init.c",
     "libavfilter/riscv/af_afir_rvv.S",
-    "libavfilter/riscv/cpu_common.c",
+    //"libavfilter/riscv/cpu_common.c", redundant with libavutil
     "libavfilter/riscv/vf_blackdetect_init.c",
     "libavfilter/riscv/vf_blackdetect_rvv.S",
     "libavfilter/scale_eval.c",
@@ -6411,7 +6411,7 @@ const all_sources = [_][]const u8{
     "libavfilter/x86/avf_showcqt_init.c",
     "libavfilter/x86/colorspacedsp.asm",
     "libavfilter/x86/colorspacedsp_init.c",
-    "libavfilter/x86/emms.asm",
+    //"libavfilter/x86/emms.asm", redundant with libavutil
     "libavfilter/x86/f_ebur128.asm",
     "libavfilter/x86/f_ebur128_init.c",
     "libavfilter/x86/scene_sad.asm",
@@ -6881,7 +6881,7 @@ const all_sources = [_][]const u8{
     "libavformat/riff.c",
     "libavformat/riffdec.c",
     "libavformat/riffenc.c",
-    "libavformat/riscv/cpu_common.c",
+    // "libavformat/riscv/cpu_common.c", redundant with libavutil
     "libavformat/rka.c",
     "libavformat/rl2.c",
     "libavformat/rm.c",
@@ -7280,7 +7280,7 @@ const all_sources = [_][]const u8{
     "libswresample/rematrix.c",
     "libswresample/resample.c",
     "libswresample/resample_dsp.c",
-    "libswresample/reverse.c",
+    //"libswresample/reverse.c", redundant with libavutil
     //"libswresample/soxr_resample.c",
     "libswresample/swresample.c",
     "libswresample/swresample_frame.c",
@@ -7323,7 +7323,7 @@ const all_sources = [_][]const u8{
     "libswscale/csputils.c",
     "libswscale/filters.c",
     "libswscale/format.c",
-    "libswscale/framepool.c",
+    //"libswscale/framepool.c", redundant with libavutil
     "libswscale/gamma.c",
     "libswscale/graph.c",
     //"libswscale/half2float.c", redundant with libavutil
@@ -7361,7 +7361,7 @@ const all_sources = [_][]const u8{
     "libswscale/ppc/yuv2yuv_altivec.c",
     "libswscale/rational64.c",
     "libswscale/rgb2rgb.c",
-    "libswscale/riscv/cpu_common.c",
+    //"libswscale/riscv/cpu_common.c", redundant with libavutil
     "libswscale/riscv/input_rvv.S",
     "libswscale/riscv/range_rvv.S",
     "libswscale/riscv/rgb2rgb.c",
@@ -7380,7 +7380,7 @@ const all_sources = [_][]const u8{
     "libswscale/vscale.c",
     //"libswscale/vulkan/ops.c",
     //"libswscale/vulkan/vulkan.c",
-    "libswscale/x86/emms.asm",
+    //"libswscale/x86/emms.asm", redundant with libavutil
     "libswscale/x86/hscale_fast_bilinear_simd.c",
     "libswscale/x86/input.asm",
     "libswscale/x86/ops.c",
