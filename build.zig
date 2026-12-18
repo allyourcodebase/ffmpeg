@@ -161,8 +161,8 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE = have_arm_feat(t, .v5te),
         .HAVE_ARMV6 = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2 = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8 = have_arm_feat(t, .v8),
-        .HAVE_ARM_AES = have_arm_feat(t, .aes),
+        .HAVE_ARMV8 = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARM_AES = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
         .HAVE_I8MM = have_arm_feat(t, .i8mm) or have_aarch64_feat(t, .i8mm),
@@ -230,8 +230,8 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE_EXTERNAL = have_arm_feat(t, .v5te),
         .HAVE_ARMV6_EXTERNAL = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2_EXTERNAL = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8_EXTERNAL = have_arm_feat(t, .v8),
-        .HAVE_ARM_AES_EXTERNAL = have_arm_feat(t, .aes),
+        .HAVE_ARMV8_EXTERNAL = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARM_AES_EXTERNAL = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC_EXTERNAL = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD_EXTERNAL = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
         .HAVE_I8MM_EXTERNAL = have_arm_feat(t, .i8mm) or have_aarch64_feat(t, .i8mm),
@@ -299,8 +299,8 @@ pub fn build(b: *std.Build) void {
         .HAVE_ARMV5TE_INLINE = have_arm_feat(t, .v5te),
         .HAVE_ARMV6_INLINE = have_arm_feat(t, .v6),
         .HAVE_ARMV6T2_INLINE = have_arm_feat(t, .v6t2),
-        .HAVE_ARMV8_INLINE = have_arm_feat(t, .v8),
-        .HAVE_ARM_AES_INLINE = have_arm_feat(t, .aes),
+        .HAVE_ARMV8_INLINE = have_arm_feat(t, .v8) or have_aarch64_feat(t, .v8_1a),
+        .HAVE_ARM_AES_INLINE = have_arm_feat(t, .aes) or have_aarch64_feat(t, .aes),
         .HAVE_ARM_CRC_INLINE = have_arm_feat(t, .crc) or have_aarch64_feat(t, .crc),
         .HAVE_DOTPROD_INLINE = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
         .HAVE_I8MM_INLINE = have_arm_feat(t, .i8mm) or have_aarch64_feat(t, .i8mm),
@@ -369,7 +369,8 @@ pub fn build(b: *std.Build) void {
         .HAVE_FAST_64BIT = true,
         .HAVE_FAST_CLZ = true,
         .HAVE_FAST_CMOV = have_x86_feat(t, .cmov),
-        .HAVE_FAST_FLOAT16 = have_x86_feat(t, .fast_imm16),
+        .HAVE_FAST_FLOAT16 = have_x86_feat(t, .fast_imm16) or
+            have_aarch64_feat(t, .bf16) or have_arm_feat(t, .bf16),
         .HAVE_SIMD_ALIGN_16 = true,
         .HAVE_SIMD_ALIGN_32 = true,
         .HAVE_SIMD_ALIGN_64 = true,
@@ -3674,8 +3675,9 @@ fn asArchLevel(b: *std.Build, t: std.Target) []const u8 {
         "armv8-a";
 
     const crc = if (have_aarch64_feat(t, .crc)) "+crc" else "";
+    const fp = if (have_aarch64_feat(t, .fp_armv8)) "+fp" else "";
 
-    return b.fmt("{s}{s}", .{ prefix, crc });
+    return b.fmt("{s}{s}{s}", .{ prefix, crc, fp });
 }
 
 const Tls = enum {
@@ -7293,10 +7295,10 @@ const all_sources = [_][]const u8{
     "libswscale/aarch64/hscale.S",
     "libswscale/aarch64/input.S",
     "libswscale/aarch64/ops.c",
-    "libswscale/aarch64/ops_asmgen.c",
-    "libswscale/aarch64/ops_entries.c",
-    "libswscale/aarch64/ops_impl_conv.c",
-    "libswscale/aarch64/ops_static.c",
+    //"libswscale/aarch64/ops_asmgen.c",
+    //"libswscale/aarch64/ops_entries.c",
+    //"libswscale/aarch64/ops_impl_conv.c",
+    //"libswscale/aarch64/ops_static.c",
     "libswscale/aarch64/output.S",
     "libswscale/aarch64/range_convert_neon.S",
     "libswscale/aarch64/rasm.c",
