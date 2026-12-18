@@ -1,5 +1,14 @@
 const std = @import("std");
 
+pub const Tls = enum {
+    disabled,
+    gnutls,
+    libtls,
+    mbedtls,
+    schannel,
+    securetransport,
+};
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -3534,39 +3543,18 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(swresample);
     b.installArtifact(swscale);
 
-    const bindings = b.addModule("av", .{
-        .root_source_file = b.path("av.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    bindings.linkLibrary(avfilter);
-    bindings.linkLibrary(avcodec);
-    bindings.linkLibrary(avformat);
-    bindings.linkLibrary(avutil);
-
-    const show_metadata_c = b.addExecutable(.{
-        .name = "show_metadata_c",
+    const show_metadata = b.addExecutable(.{
+        .name = "show_metadata",
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
         }),
     });
-    show_metadata_c.root_module.addCSourceFiles(.{
+    show_metadata.root_module.addCSourceFiles(.{
         .files = &.{"doc/examples/show_metadata.c"},
     });
-    show_metadata_c.root_module.linkLibrary(avformat);
-    b.installArtifact(show_metadata_c);
-
-    const show_metadata_zig = b.addExecutable(.{
-        .name = "show_metadata_zig",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("doc/examples/show_metadata.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    show_metadata_zig.root_module.addImport("av", bindings);
-    b.installArtifact(show_metadata_zig);
+    show_metadata.root_module.linkLibrary(avformat);
+    b.installArtifact(show_metadata);
 }
 
 fn osName(os_tag: std.Target.Os.Tag) enum { linux, darwin, mingw32 } {
@@ -3679,15 +3667,6 @@ fn asArchLevel(b: *std.Build, t: std.Target) []const u8 {
 
     return b.fmt("{s}{s}{s}", .{ prefix, crc, fp });
 }
-
-const Tls = enum {
-    disabled,
-    gnutls,
-    libtls,
-    mbedtls,
-    schannel,
-    securetransport,
-};
 
 const component_subdirs = [_][]const u8{
     "dnn/", "bsf/", "vvc/", "aac/", "hevc/", "opus/", "vulkan/",

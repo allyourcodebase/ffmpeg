@@ -7,8 +7,8 @@ files have been deleted, and the build system has been replaced with
 There are no system dependencies; the only thing required to build this package
 is [Zig](https://ziglang.org/download/).
 
-Zig API bindings are also provided via the "av" module. See `doc/examples` for
-API usage examples.
+Zig API bindings are not provided. If you want that, consider instead depending
+on [zig-ffmpeg-bindings](https://github.com/andrewrk/zig-ffmpeg-bindings).
 
 ## Usage
 
@@ -34,16 +34,12 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
         .optimize = optimize,
     });
 
-    // If you only want to link ffmpeg libraries:
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("avcodec"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("avfilter"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("avformat"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("avutil"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("swresample"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("swscale"));
-
-    // If you want zig bindings with `@import("av")`:
-    exe.root_module.addImport("av", ffmpeg_dep.module("av"));
 }
 ```
 
@@ -53,9 +49,6 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
 * The ffmpeg command line tool is not provided. Perhaps this could be added if
   desired.
 * Documentation, tests, and tools are not provided.
-* This package enables everything supported by the target; it does not expose
-  configuration options to choose the set of supported codecs and formats.
-* The set of external library integrations is fixed.
 
 ## External Libraries Included
 
@@ -126,7 +119,7 @@ released upstream.
 
 This package copies code from upstream ffmpeg project and therefore also copies
 the original license files, unedited. All the Zig code added on top of this
-(i.e. build.zig and av.zig) is MIT licensed:
+(i.e. build.zig) is MIT licensed:
 
 Copyright (c) contributors
 
