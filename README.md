@@ -34,11 +34,16 @@ if (b.systemIntegrationOption("ffmpeg", .{})) {
         .optimize = optimize,
     });
 
-    // Link the FFmpeg components your code uses:
+    // If you only want to link ffmpeg libraries:
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("avcodec"));
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("avfilter"));
     exe.root_module.linkLibrary(ffmpeg_dep.artifact("avformat"));
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("avutil"));
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("swresample"));
+    exe.root_module.linkLibrary(ffmpeg_dep.artifact("swscale"));
 
-    // If you want zig bindings with `@import("ffmpeg")`:
-    exe.root_module.addImport("ffmpeg", ffmpeg_dep.module("av"));
+    // If you want zig bindings with `@import("av")`:
+    exe.root_module.addImport("av", ffmpeg_dep.module("av"));
 }
 ```
 

@@ -3464,42 +3464,51 @@ pub fn build(b: *std.Build) void {
         });
     }
 
-    const lazy_nasm_dep = if (t.cpu.arch.isX86()) b.createNamespace().lazyDependency("nasm", .{ .optimize = .fast }) else null;
-    if (lazy_nasm_dep) |nasm_dep| {
-        const nasm_exe = nasm_dep.artifact("nasm");
-        const nasm_args = nasmArgs(t);
-        for (all_sources) |prefixed_path| {
-            const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
-            if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
-            const lib = if (std.mem.startsWith(u8, input_file, "libavcodec/"))
-                avcodec
-            else if (std.mem.startsWith(u8, input_file, "libavfilter/"))
-                avfilter
-            else if (std.mem.startsWith(u8, input_file, "libavutil/"))
-                avutil
-            else if (std.mem.startsWith(u8, input_file, "libswresample/"))
-                swresample
-            else if (std.mem.startsWith(u8, input_file, "libswscale/"))
-                swscale
-            else
-                continue;
-            const output_basename = basenameNewExtension(b, input_file, ".o");
-            const nasm_run = b.addRunArtifact(nasm_exe);
+    if (t.cpu.arch.isX86()) {
+        const nasm_step = b.step("nasm", "build nasm executable");
+        avcodec.step.dependOn(nasm_step);
+        avfilter.step.dependOn(nasm_step);
+        avformat.step.dependOn(nasm_step);
+        avutil.step.dependOn(nasm_step);
+        swresample.step.dependOn(nasm_step);
+        swscale.step.dependOn(nasm_step);
 
-            nasm_run.addArgs(nasm_args);
+        if (b.createNamespace().dependencyStep(nasm_step, "nasm", .{ .optimize = .fast })) |nasm_dep| {
+            const nasm_exe = nasm_dep.artifact("nasm");
+            const nasm_args = nasmArgs(t);
+            for (all_sources) |prefixed_path| {
+                const input_file = stripTargetPrefix(t, network, prefixed_path) orelse continue;
+                if (!std.mem.endsWith(u8, input_file, ".asm")) continue;
+                const lib = if (std.mem.startsWith(u8, input_file, "libavcodec/"))
+                    avcodec
+                else if (std.mem.startsWith(u8, input_file, "libavfilter/"))
+                    avfilter
+                else if (std.mem.startsWith(u8, input_file, "libavutil/"))
+                    avutil
+                else if (std.mem.startsWith(u8, input_file, "libswresample/"))
+                    swresample
+                else if (std.mem.startsWith(u8, input_file, "libswscale/"))
+                    swscale
+                else
+                    continue;
+                const output_basename = basenameNewExtension(b, input_file, ".o");
+                const nasm_run = b.addRunArtifact(nasm_exe);
 
-            // nasm requires a trailing slash on include directories
-            nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
-            nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
-            nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
+                nasm_run.addArgs(nasm_args);
 
-            nasm_run.addArgs(&.{"--include"});
-            nasm_run.addFileArg(config_asm.getOutputFile());
+                // nasm requires a trailing slash on include directories
+                nasm_run.addDecoratedDirectoryArg("-I", b.path("."), "/");
+                nasm_run.addDecoratedDirectoryArg("-I", b.path(std.fs.path.dirname(input_file).?), "/");
+                nasm_run.addDecoratedDirectoryArg("-I", config_components_asm.getOutputDir(), "/");
 
-            nasm_run.addArgs(&.{"-o"});
-            lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+                nasm_run.addArgs(&.{"--include"});
+                nasm_run.addFileArg(config_asm.getOutputFile());
 
-            nasm_run.addFileArg(b.path(input_file));
+                nasm_run.addArgs(&.{"-o"});
+                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+
+                nasm_run.addFileArg(b.path(input_file));
+            }
         }
     }
 
@@ -3530,6 +3539,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     bindings.linkLibrary(avfilter);
+    bindings.linkLibrary(avcodec);
+    bindings.linkLibrary(avformat);
+    bindings.linkLibrary(avutil);
 
     const show_metadata_c = b.addExecutable(.{
         .name = "show_metadata_c",
