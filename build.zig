@@ -7298,7 +7298,7 @@ const all_sources = [_][]const u8{
     //"libswscale/aarch64/ops_asmgen.c",
     //"libswscale/aarch64/ops_entries.c",
     //"libswscale/aarch64/ops_impl_conv.c",
-    //"libswscale/aarch64/ops_static.c",
+    "libswscale/aarch64/ops_static.c",
     "libswscale/aarch64/output.S",
     "libswscale/aarch64/range_convert_neon.S",
     "libswscale/aarch64/rasm.c",
