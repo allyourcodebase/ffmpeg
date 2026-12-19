@@ -23,15 +23,13 @@
             .lazy = true,
         },
         .libvorbis = .{
-            .url = "git+https://codeberg.org/allyourcodebase/libvorbis#ef473a4649ad396e67c47d6c1d4aec42ada84207",
-            // https://codeberg.org/allyourcodebase/libvorbis/pulls/1
-            .hash = "libvorbis-1.0.0-unreleased+1.3.7-1wt9j7QPAAAlp0nSBt_DvNaQN6WF3-WtKL33L33dy3a5",
+            .url = "git+https://codeberg.org/allyourcodebase/libvorbis?ref=release-1.0.x+1.3.x#5cb189570deebdb5c472592aeb63cac22980a806",
+            .hash = "libvorbis-1.0.0+1.3.7-1wt9j3oPAADiVjx51vlFqXzUr-DjrpTJYVxxfWCKfu3R",
             .lazy = true,
         },
         .libogg = .{
-            .url = "git+https://codeberg.org/andrewrk/libogg#dc2171adc48479e0d75b07cbdede35d937640276",
-            // https://codeberg.org/allyourcodebase/libogg/pulls/1
-            .hash = "libogg-1.0.0-unreleased+1.3.6-0KP-fmoOAABKieJKM8yoQ31Ic5OWGgHbp7ty0gnaZjg_",
+            .url = "git+https://codeberg.org/allyourcodebase/libogg?ref=release-1.0.x+1.3.x#b495617609664a617b2849f5655357eb0f697225",
+            .hash = "libogg-1.0.0+1.3.6-0KP-fmsOAAD4a8pExOY-LLoVoYWDbsA4QcFPNfaX2HF_",
             .lazy = true,
         },
         .x264 = .{
