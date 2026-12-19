@@ -2,7 +2,7 @@
     .name = .ffmpeg,
     // The version remains "unreleased" in the main branch. See the 10.0.x
     // branch for latest release.
-    .version = "11.0.0-unreleased+9.1.0",
+    .version = "12.0.0-unreleased+9.1.0",
     .fingerprint = 0x2ffce39e03d03ecd,
     .minimum_zig_version = "0.18.0-dev.1826+b9bd1ca0b",
 
