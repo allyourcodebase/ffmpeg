@@ -15,7 +15,7 @@ on [zig-ffmpeg-bindings](https://github.com/andrewrk/zig-ffmpeg-bindings).
 1. Update `build.zig.zon`:
 
 ```
-zig fetch --save https://github.com/allyourcodebase/ffmpeg#11.0.x
+zig fetch --save git+https://github.com/allyourcodebase/ffmpeg#11.0.x
 ```
 
 2. Update `build.zig`:
